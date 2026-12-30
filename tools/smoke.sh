@@ -17,6 +17,10 @@ done
 sleep 4; shot 1-welcome
 tap "Сразу ко входу"; shot 2-accounts
 WAIT=20 tap "X"; shot 3-login-x
+# Окно Google должно открыться отдельно, а «Назад» вернуть на страницу X
+python3 tools/tap.py "Continue with Google" || echo "Кнопка Google не найдена"
+sleep 12; shot 3a-google
+adb shell input keyevent BACK; sleep 3; shot 3b-back-to-x
 tap "Закрыть"
 WAIT=20 tap "Threads"; shot 4-login-threads
 tap "Закрыть"

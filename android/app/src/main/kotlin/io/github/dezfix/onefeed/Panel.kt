@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.webkit.CookieManager
@@ -40,6 +41,8 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     private var files: ValueCallback<Array<Uri>>? = null
 
     val web = WebView(activity)
+    private val holder = FrameLayout(activity)
+    private var popup: WebView? = null
     private val title = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 16f; maxLines = 1; setPadding(8, 0, 8, 0) }
     private val shield = barButton("0", "Защита на этом сайте") { showBlocked() }
     val view = LinearLayout(activity).apply {
@@ -53,21 +56,31 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
             addView(title, LinearLayout.LayoutParams(0, -2, 1f))
             if (net == null) addView(shield)
         }, LinearLayout.LayoutParams(-1, -2))
-        addView(FrameLayout(activity).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
     }
 
     init {
+        holder.addView(web, FrameLayout.LayoutParams(-1, -1))
         if (ownProfile) WebViewCompat.setProfile(web, PROFILE)
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             allowFileAccess = false
+            // Вход через Google и Apple идёт в отдельном окне, которое возвращает результат странице сети
+            if (net != null) { setSupportMultipleWindows(true); javaScriptCanOpenWindowsAutomatically = true }
             if (net == null) { builtInZoomControls = true; displayZoomControls = false; useWideViewPort = true; loadWithOverviewMode = true }
         }
         // Странице входа могут понадобиться куки её проверки на бота, обычным сайтам сторонние куки не даём
         jar().setAcceptThirdPartyCookies(web, net != null)
         web.webViewClient = Client()
         web.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(v: WebView, isDialog: Boolean, isUserGesture: Boolean, result: Message): Boolean {
+                if (net == null) return false
+                (result.obj as WebView.WebViewTransport).webView = openPopup()
+                result.sendToTarget()
+                return true
+            }
+
             override fun onShowFileChooser(v: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 files?.onReceiveValue(null)
                 files = callback
@@ -85,11 +98,43 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
         files = null
     }
 
-    fun back() { if (web.canGoBack()) web.goBack() else close() }
+    private fun openPopup(): WebView {
+        closePopup()
+        val child = WebView(activity)
+        child.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false }
+        jar().setAcceptThirdPartyCookies(child, true)
+        child.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "https"
+            // Адрес на виду: пользователь должен понимать, куда вводит пароль
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) { Uri.parse(url).host?.let { title.text = it } }
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) = handler.cancel()
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { closePopup(); return true }
+        }
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) = closePopup()
+        }
+        holder.addView(child, FrameLayout.LayoutParams(-1, -1))
+        popup = child
+        child.requestFocus()
+        return child
+    }
+
+    private fun closePopup() {
+        val child = popup ?: return
+        popup = null
+        holder.removeView(child)
+        child.post { child.destroy() }
+        title.text = net?.name
+        onPage(this)
+    }
+
+    fun back() { val p = popup; if (p != null) { if (p.canGoBack()) p.goBack() else closePopup() } else if (web.canGoBack()) web.goBack() else close() }
 
     fun close() {
         files?.onReceiveValue(null)
         files = null
+        popup?.let { holder.removeView(it); it.destroy() }
+        popup = null
         web.stopLoading()
         if (ownProfile && prefs().forget) {
             val profile = ProfileStore.getInstance().getOrCreateProfile(PROFILE)
