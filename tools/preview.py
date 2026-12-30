@@ -13,6 +13,9 @@ SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: fal
 window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]);
   const later = (n, d) => setTimeout(() => onNative(n, d), 200);
   if (name === 'logins') return JSON.stringify(shimOn);
+  if (name === 'version') return '0.1.7';
+  if (name === 'checkUpdate') later('update', { state: 'ready', version: '0.1.8', percent: 0 });
+  if (name === 'installUpdate') later('update', { state: 'loading', version: '0.1.8', percent: 40 });
   if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
   if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }

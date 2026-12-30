@@ -1,14 +1,10 @@
 // Экраны первого запуска.
-const BRAID = `<svg class="braid" viewBox="0 0 320 330" aria-hidden="true">
-  <g class="${NET_IDS[0]}"><path pathLength="1" d="M70 0 C70 70 235 70 235 130 S152 185 152 235 V330"/></g>
-  <g class="${NET_IDS[1]}"><path pathLength="1" d="M250 0 C250 70 85 70 85 130 S168 185 168 235 V330"/></g>
-  <g class="${NET_IDS[0]}"><circle cx="76" cy="26" r="17" style="--d:.2s"/><circle cx="235" cy="130" r="17" style="--d:.65s"/><circle cx="152" cy="250" r="17" style="--d:1.15s"/></g>
-  <g class="${NET_IDS[1]}"><circle cx="244" cy="26" r="17" style="--d:.3s"/><circle cx="85" cy="130" r="17" style="--d:.75s"/><circle cx="168" cy="300" r="17" style="--d:1.35s"/></g></svg>`;
+const LOGO = `<img class="logo" src="/static/logo.webp" alt="" width="240" height="240">`;
 const wchoice = (key, title, opts) => `<div><strong id="w-${key}">${title}</strong><div class="choice" role="group" aria-labelledby="w-${key}">${opts.map(([v, t]) =>
   `<button data-do="wchoose" data-key="${key}" data-value="${v}" aria-pressed="${prefs[key] === v}">${t}</button>`).join("")}</div></div>`;
 
 const WELCOME = [
-  () => `${BRAID}<h1>Ваши соцсети в одной ленте</h1><p>${NET_IDS.map((n) => esc(NETS[n].name)).join(" и ")} вместе: читайте и лайкайте, не переключаясь между приложениями.</p>`,
+  () => `${LOGO}<h1>Ваши соцсети в одной ленте</h1><p>${NET_IDS.map((n) => esc(NETS[n].name)).join(" и ")} вместе: читайте и лайкайте, не переключаясь между приложениями.</p>`,
   () => `<h1>Приложение за вами не следит</h1><ul class="facts">
     <li><strong>Нет телеметрии</strong><small>Приложение не отправляет разработчику никаких данных.</small></li>
     <li><strong>Куки остаются на телефоне</strong><small>Вы входите на настоящих страницах сетей.</small></li>

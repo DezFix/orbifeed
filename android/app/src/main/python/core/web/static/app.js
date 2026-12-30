@@ -1,6 +1,6 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
 const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
-  lists: { subs: [], me: [] }, saved: [], thread: null, busy: {}, trouble: {}, fetched: {}, moreAt: 0 };
+  lists: { subs: [], me: [] }, saved: [], thread: null, busy: {}, trouble: {}, fetched: {}, moreAt: 0, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const current = () => state.stack.at(-1);
 const remember = (list) => { list.forEach((p) => state.posts.set(p.id, p)); return list; };
 
@@ -44,11 +44,32 @@ function troubleHtml() {
   }).join("");
 }
 
+// Полоска над лентой: только когда от пользователя что-то нужно или он сам нажал «Обновить»
+function updateHtml() {
+  const { state: s, version, percent } = state.update, v = esc(version);
+  if (s === "ready" || s === "found") return `<button class="alert" data-do="update">Вышла версия ${v}. ${s === "ready" ? "Установить" : "Скачать (около 40 МБ) и установить"}</button>`;
+  if (!state.updateAsked) return "";
+  if (s === "loading") return `<p class="alert calm">Скачиваем версию ${v}: ${percent}%</p>`;
+  if (s === "installing") return `<p class="alert calm">Устанавливаем версию ${v}. Приложение закроется, откройте его снова.</p>`;
+  if (s === "failed") return `<button class="alert" data-do="update">Версия ${v} не установилась. Повторить</button>`;
+  return "";
+}
+function updateText() {
+  const { state: s, version, percent } = state.update, v = esc(version);
+  return { checking: "Проверяем", latest: "У вас последняя версия", offline: "GitHub не ответил. Проверьте интернет и повторите.", found: `Вышла версия ${v}`, ready: `Версия ${v} скачана`,
+    loading: `Скачиваем версию ${v}: ${percent}%`, installing: `Устанавливаем версию ${v}`, failed: `Версия ${v} не установилась` }[s] || "Ещё не проверяли";
+}
+const updateRow = () => {
+  const s = state.update.state, install = ["found", "ready", "failed"].includes(s), busy = ["checking", "loading", "installing"].includes(s);
+  return `<div class="setting"><div><strong>Версия ${esc(Native.version())}</strong><small role="status">${updateText()}</small></div>
+    <button class="${install ? "primary" : "secondary"}" data-do="${install ? "update" : "checkUpdate"}" ${busy ? "disabled" : ""}>${install ? "Обновить" : "Проверить"}</button></div>`;
+};
+
 const screens = {
   feed: () => {
     const list = visible(state.lists[state.feed]);
     const busy = Object.values(state.busy).some(Boolean);
-    return { list, html: `<div id="alerts">${troubleHtml()}</div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
+    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}</div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
       active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</p>` };
   },
   notices: () => ({ title: "Уведомления", html: `<p class="note">Пока уведомления открываются на странице самой сети.</p>` + NET_IDS.map((n) => state.on[n]
@@ -78,7 +99,7 @@ const screens = {
     if (opts) return `<div class="setting tall"><strong id="l-${k}">${label}</strong>${small}<div class="choice" role="group" aria-labelledby="l-${k}">${Object.entries(opts).map(([v, t]) =>
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
-  }).join("") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
+  }).join("") + (key === "updates" ? updateRow() : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
   post: (id) => {
     const t = state.thread?.post?.id === id ? state.thread : { post: state.posts.get(id), comments: [], loading: true };
     return { title: "Пост", html: postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + t.comments.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
@@ -191,6 +212,7 @@ const events = {
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
     if (onFeed()) render();
   },
+  update: (u) => { state.update = u; if (onFeed() || current()?.arg === "updates") render(); },
   thread: ({ post }) => loadThread(post, false),
   threadDone: ({ post, ok }) => loadThread(post, false, !ok),
   logins: (on) => {
@@ -302,6 +324,8 @@ const actions = {
   original: (d) => Native.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
   answer: (d) => Native.reply(d.id),
   link: (d) => Native.open(d.url),
+  update: () => { state.updateAsked = true; Native.installUpdate(); },
+  checkUpdate: () => Native.checkUpdate(),
   copy: () => { Native.copy(Native.report()); toast("Скопировано"); },
   page: (d) => Native.page(d.net, d.page),
   photo: (d) => openSheet(`<button class="iconbtn viewclose" data-do="close" aria-label="Закрыть">${icon("close")}</button><div class="view"><img src="${esc(d.url)}" alt="${esc(d.alt)}"></div>

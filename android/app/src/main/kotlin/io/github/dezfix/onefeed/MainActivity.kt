@@ -15,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     private val postPages = HashMap<String, NetPage>()
     private val likes = HashMap<String, ArrayDeque<Pair<JSONObject, Boolean>>>()
     private var panel: Panel? = null
+    private lateinit var updater: Updater
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -56,6 +58,8 @@ class MainActivity : Activity() {
         }
         look()
         blocker = Blocker(applicationContext)
+        updater = Updater(applicationContext, PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)),
+            confirm = { startActivity(it) }) { s, version, percent -> tell("update", JSONObject().put("state", s).put("version", version).put("percent", percent)) }
         captureJs = assets.open("capture.js").bufferedReader().readText()
         ui = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -206,17 +210,17 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.web.onPause() } }
-    override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() } }
-    override fun onDestroy() { loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
+    override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
+    override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
 
     /** Команды от экранов. Доступны только странице ядра: в этом окне другие сайты не открываются. */
     inner class Bridge {
         private fun main(action: () -> Unit) = runOnUiThread(action)
         @JavascriptInterface fun logins(): String = this@MainActivity.logins().toString()
-        @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready") }
+        @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready"); main { if (prefs.updates) updater.check() } }
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
-            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme") == "dark")
+            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme") == "dark", p.optBoolean("updates", true))
             look()
         }
         @JavascriptInterface fun refresh(feed: String, ids: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it) } }
@@ -238,6 +242,9 @@ class MainActivity : Activity() {
             nets[id]?.logout()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
         }
+        @JavascriptInterface fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        @JavascriptInterface fun checkUpdate() = main { updater.check() }
+        @JavascriptInterface fun installUpdate() = main { updater.install() }
         @JavascriptInterface fun report(): String = "Версия ${packageManager.getPackageInfo(packageName, 0).versionName}, Android ${android.os.Build.VERSION.RELEASE}, " +
             "WebView ${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this@MainActivity)?.versionName}\n${Log.text()}"
         @JavascriptInterface fun copy(text: String) = main {

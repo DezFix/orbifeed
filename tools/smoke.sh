@@ -12,8 +12,16 @@ sleep 10
 # Загрузка ленты на поддельной странице: повтор, пустой ответ, ограничение
 if [ "$1" = loading ]; then
 adb install -r tests.apk || exit 1
-adb shell am instrument -w io.github.dezfix.onefeed.test/androidx.test.runner.AndroidJUnitRunner | tee shots/tests.txt
+adb shell am instrument -w -e notClass io.github.dezfix.onefeed.UpdaterInstall io.github.dezfix.onefeed.test/androidx.test.runner.AndroidJUnitRunner | tee shots/tests.txt
 grep -qE "^OK \(" shots/tests.txt || { echo "Тесты загрузки не прошли"; fail=1; }
+# Приложение само ставит себе APK: время обновления должно измениться
+P=io.github.dezfix.onefeed
+adb shell appops set $P REQUEST_INSTALL_PACKAGES allow
+before=$(adb shell dumpsys package $P | grep -m1 lastUpdateTime)
+adb shell am instrument -w -e class $P.UpdaterInstall $P.test/androidx.test.runner.AndroidJUnitRunner | tee shots/install.txt
+after=$(adb shell dumpsys package $P | grep -m1 lastUpdateTime)
+echo "$before -> $after"
+[ -n "$after" ] && [ "$before" != "$after" ] || { echo "Обновление не установилось"; fail=1; }
 adb logcat -d > shots/full.txt
 exit $fail
 fi
