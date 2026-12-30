@@ -151,7 +151,7 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 .comment { padding-right: 0; } .quote .photos button { height: 120px; }
 .answer .wide { margin: 0; } .full { display: flex; flex-direction: column; min-height: 100%; } .full .answer { margin-top: auto; }
 .send { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; } .send strong { font-weight: 600; color: var(--net); } #sheet .send { min-height: 52px; } #send { margin-top: 10px; } #send:is(.x, .t) { background: var(--net); color: var(--on); }
-.refresh { margin: 0 -12px 0 0; flex: none; } .busy .icon { animation: turn 1s linear infinite; } .still .busy .icon { animation: none; opacity: .5; }
+.refresh { margin: 0 -12px 0 0; flex: none; } .busy .icon { animation: turn 1.2s steps(12) infinite; will-change: transform; } .still .busy .icon { animation: none; opacity: .5; }
 @keyframes turn { to { transform: rotate(360deg); } }
 #foot:empty { display: none; }
 .report { margin: 0; padding: 4px 16px 20px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; user-select: text; }

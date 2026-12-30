@@ -197,7 +197,10 @@ def convert_media(m):
     video = web_url(dig(m, "video_versions", 0, "url"))
     if video:
         return {"type": "video", "url": video, "poster": picture, "sec": round(m.get("video_duration") or 0), **size}
-    return {"type": "photo", "url": picture, "poster": "", **size} if picture else None
+    # Для ленты хватает картинки по ширине экрана, самую большую берёт только просмотр
+    fit = [c for c in dig(m, "image_versions2", "candidates") or [] if (c.get("width") or 0) >= 700]
+    thumb = web_url(min(fit, key=lambda c: c["width"]).get("url")) if fit else ""
+    return {"type": "photo", "url": picture, "poster": "", **({"thumb": thumb} if thumb and thumb != picture else {}), **size} if picture else None
 
 
 def convert_link(link):

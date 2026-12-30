@@ -1,6 +1,6 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
 const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
-  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
+  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, cut: {}, whole: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const REPO = "https://github.com/DezFix/orbifeed";
 const current = () => state.stack.at(-1);
 const remember = (list) => { list.forEach((p) => p && state.posts.set(p.id, p)); return list; };
@@ -135,11 +135,17 @@ const screens = {
 };
 
 // Оставляем на месте уже показанные посты, чтобы видео не прерывалось, а лента не прыгала.
-function patchList(list) {
-  const box = $("#list"), screen = $("#screen");
+// Рисуем не всю ленту, а начало до места чтения и немного дальше. Остальное добавляется при листании.
+const STEP = 40;
+function patchList(full) {
+  const box = $("#list"), screen = $("#screen"), feed = state.feed;
   const barTop = screen.getBoundingClientRect().top;
   const anchor = screen.scrollTop > 60 ? [...box.children].find((el) => el.getBoundingClientRect().bottom > barTop) : null;
   const before = anchor?.getBoundingClientRect().top;
+  if (!anchor && box.children.length) state.cut[feed] = 0; // вернулись наверх
+  const place0 = !state.placed[feed] && prefs.keepPlace && prefs.places[feed]?.id, need = anchor?.dataset.post || place0;
+  state.cut[feed] = Math.max(state.cut[feed] || STEP, need ? full.findIndex((p) => p.id === need) + 1 + STEP : 0);
+  const list = full.slice(0, state.cut[feed]);
   const old = new Map([...box.children].map((el) => [el.dataset.post, el]));
   let place = box.firstElementChild, passed = false;
   for (const p of list) {
@@ -167,6 +173,14 @@ function patchList(list) {
   drawFresh();
 }
 
+// Дочитали почти до конца нарисованного: рисуем дальше. true — было что рисовать
+function growList() {
+  const s = $("#screen"), full = visible(state.lists[state.feed]), cut = state.cut[state.feed] || STEP;
+  if (cut >= full.length) return false;
+  if (s.scrollTop + s.clientHeight > s.scrollHeight - 2400) { state.cut[state.feed] = cut + STEP; patchList(full); }
+  return true;
+}
+
 // ---------- Место в ленте ----------
 // Новые посты встают сверху, а вы остаётесь там, где читали. Кнопка показывает, сколько выше непрочитанного.
 function drawFresh() {
@@ -183,7 +197,7 @@ function readPlace() {
   if (!el) return;
   if (fresh.size) { for (let x = el; x; x = x.nextElementSibling) fresh.delete(x.dataset.post); drawFresh(); }
   const place = $("#screen").scrollTop < 60 ? null : { id: el.dataset.post, dy: Math.round(el.getBoundingClientRect().top - $("#screen").getBoundingClientRect().top) };
-  if (JSON.stringify(place) !== JSON.stringify(prefs.places[state.feed] ?? null)) setPref("places", { ...prefs.places, [state.feed]: place });
+  if (JSON.stringify(place) !== JSON.stringify(prefs.places[state.feed] ?? null)) savePlaces({ ...prefs.places, [state.feed]: place });
 }
 // Один раз после запуска возвращаемся туда, где остановились в прошлый раз
 function restorePlace(feed) {
@@ -241,6 +255,7 @@ function render(keepScroll = true) {
   } else {
     screen.innerHTML = s.html;
     screen.dataset.key = key;
+    if (s.list && !(keepScroll && state.scroll[key])) state.cut[state.feed] = 0;
     if (s.list) patchList(s.list); else watchVideos();
     screen.scrollTop = keepScroll ? state.scroll[key] || 0 : 0;
   }
@@ -254,13 +269,16 @@ const onFeed = () => state.tab === "feed" && !current();
 
 // ---------- Загрузка ----------
 async function loadFeed(feed) {
-  // Каждый раз просим с запасом, иначе догруженные посты не попадут в список
-  state.lists[feed] = remember(await api(`feed/${feed}?n=${Math.max(300, state.lists[feed].length + 100)}`));
+  // Каждый раз просим с запасом, иначе догруженные посты не попадут в список. Чтобы найти место чтения, сразу берём больше
+  const n = Math.max(!state.placed[feed] && prefs.keepPlace && prefs.places[feed] ? 300 : 100, state.lists[feed].length + 60);
+  const list = remember(await api(`feed/${feed}?n=${n}`));
+  state.lists[feed] = list;
+  state.whole[feed] = list.length < n; // в хранилище больше ничего нет
   if (onFeed() && state.feed === feed) { render(); if (state.lists[feed].length) restorePlace(feed); }
 }
 function refresh(force = false) {
   const nets = active();
-  if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 5 * 60e3)) return;
+  if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 10 * 60e3)) return;
   state.fetched[state.feed] = Date.now();
   paging.delete(state.feed);
   nets.forEach((n) => { state.busy[n] = true; if (!stopped(n)) state.trouble[n] = ""; });
@@ -274,6 +292,12 @@ async function loadThread(id, failed = false) {
   state.thread = { ...t, id, failed };
   render();
 }
+// Ответы сети приходят пачкой, а экран обновляем один раз
+const loading = new Map(); // что -> обещание, что экран это уже получит
+function soon(what, load) {
+  if (!loading.has(what)) loading.set(what, new Promise((r) => setTimeout(r, 250)).then(() => { loading.delete(what); return load(); }).catch(() => {}));
+  return loading.get(what);
+}
 // Что бы ни прочитала оболочка в скрытом окне, обновляем нужный экран
 function loadAny(what, failed) {
   const kind = what.split(":")[1][0];
@@ -283,8 +307,9 @@ function loadAny(what, failed) {
 // Сообщения от оболочки
 const pauseTimers = {};
 const events = {
-  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = ""; return loadFeed(feed); },
-  status: ({ net, feed, state: s }) => {
+  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = ""; return soon(feed, () => loadFeed(feed)); },
+  status: async ({ net, feed, state: s }) => {
+    await loading.get(feed);
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
@@ -304,7 +329,8 @@ const events = {
     if (onFeed() || current()?.arg === "updates") render();
     if ($("#updatebox")) $("#updatebox").innerHTML = updateBox(); else offerUpdate();
   },
-  moreDone: ({ what }) => {
+  moreDone: async ({ what }) => {
+    await loading.get(what);
     const p = paging.get(what);
     if (!p?.busy || --p.wait > 0) return;
     clearTimeout(p.timer);
@@ -314,7 +340,7 @@ const events = {
     if (current()?.arg === what) render();
     maybeMore();
   },
-  thread: ({ post }) => loadAny(post, false),
+  thread: ({ post }) => soon(post, () => loadAny(post, false)),
   threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); return loadAny(post, !ok).then(() => maybeMore()); },
   logins: (on) => {
     const added = NET_IDS.some((n) => on[n] && !state.on[n]);
@@ -504,8 +530,8 @@ const actions = {
     refocus(`[data-key="${d.key}"][data-value="${d.value}"]`);
   },
   login: (d) => Native.login(d.net),
-  logout: async (d) => { Native.logout(d.net); state.busy[d.net] = false; visited.clear(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
-  cache: async () => { visited.clear(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
+  logout: async (d) => { Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
+  cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
   reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
@@ -553,12 +579,22 @@ const countOf = (what) => (what === "me" ? state.lists.me.filter((p) => p.now) :
 function farFromEnd(s) {
   if (!onFeed() || state.feed !== "me") return s.scrollTop + s.clientHeight < s.scrollHeight - 1600;
   const last = visible(state.lists.me).filter((p) => p.now).at(-1), el = last && $(`#list [data-post="${CSS.escape(last.id)}"]`);
+  if (last && !el) return true; // ещё не нарисован
   return !!el && el.getBoundingClientRect().bottom > s.getBoundingClientRect().bottom + 1600;
 }
+let reading = false;
 function maybeMore(force = false) {
   const s = $("#screen");
+  if (onFeed() && growList()) return;
   if (onFeed() && Object.values(state.busy).some(Boolean)) return; // сначала закончится обновление
-  if (!force && farFromEnd(s)) return;
+  if (onFeed()) {
+    const feed = state.feed;
+    if (!force && farFromEnd(s)) return;
+    if (!state.whole[feed] && state.lists[feed].length && state.lists[feed].length < 1500) { // сначала то, что уже есть на телефоне
+      if (!reading) { reading = true; loadFeed(feed).catch(() => {}).then(() => { reading = false; maybeMore(); }); }
+      return;
+    }
+  } else if (!force && farFromEnd(s)) return;
   for (const [what, all] of morePlace() || []) {
     const nets = all.split(",").filter((n) => !stopped(n)).join(",");
     if (!nets) continue;
@@ -570,14 +606,20 @@ function maybeMore(force = false) {
     Native.more(what, nets);
   }
 }
-let placeTimer;
+let placeTimer, moreTimer, scrolledAt = 0;
 $("#screen").addEventListener("scroll", () => {
   if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) readPlace(); }, 300); }
-  maybeMore();
+  scrolledAt = Date.now();
+  moreTimer ||= setTimeout(() => { moreTimer = 0; maybeMore(); }, 120);
 }, { passive: true });
 
-// Вернулись в приложение: если прошло больше пяти минут, лента обновится сама
-document.addEventListener("visibilitychange", () => { if (!document.hidden && onFeed()) refresh(); });
+// Вернулись в приложение: если прошло больше десяти минут, лента обновится сама
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { if (onFeed()) refresh(); return; }
+  clearTimeout(placeTimer); // свернули сразу после листания: место ещё не прочитано
+  if (onFeed() && state.placed[state.feed]) readPlace();
+  flushPlaces();
+});
 
 Native.setPrefs(JSON.stringify(prefs));
 render();

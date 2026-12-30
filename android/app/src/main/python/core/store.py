@@ -1,4 +1,5 @@
 """Хранилище на телефоне: посты, комментарии, сохранённое, настройки."""
+import hashlib
 import json
 import sqlite3
 import threading
@@ -15,6 +16,7 @@ CREATE TABLE IF NOT EXISTS authors(id TEXT PRIMARY KEY, weight REAL);
 CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, data TEXT, seen REAL);
 CREATE TABLE IF NOT EXISTS found(parent TEXT, id TEXT, data TEXT, seen REAL, PRIMARY KEY(parent, id));
 CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS texts(id TEXT PRIMARY KEY, data TEXT, seen REAL);
 CREATE TABLE IF NOT EXISTS prefs(one INTEGER PRIMARY KEY CHECK(one = 1), data TEXT);
 """
 
@@ -23,10 +25,14 @@ class Store:
     def __init__(self, path):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
+        # Журнал вместо полной перезаписи: каждая запись стоит дешевле. Данные всё равно можно загрузить снова
+        self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.execute("PRAGMA synchronous = NORMAL")
         self.db.executescript(SCHEMA)
         # round — какое это обновление ленты, pos — место внутри него
         if "round" not in {c[1] for c in self.db.execute("PRAGMA table_info(feeds)")}:
             self.db.executescript("ALTER TABLE feeds ADD COLUMN round INTEGER DEFAULT 0; ALTER TABLE feeds ADD COLUMN pos INTEGER DEFAULT 0;")
+        self.cleaned = {}  # лента -> когда убирали старое
         self.rounds = {}  # лента -> последнее обновление, даже если нового оно не принесло
 
     def _posts(self, sql, args=()):
@@ -45,11 +51,19 @@ class Store:
         """Уже показанный пост остаётся на своём месте, новый встаёт в текущее обновление."""
         with self.lock, self.db:
             round = self.rounds[feed] = max(round, self._round(feed))
+            counts = {}
             for p in posts:
                 self._put(p)
-                pos = self.db.execute("SELECT COUNT(*) FROM feeds WHERE feed = ? AND round = ? AND id LIKE ?", (feed, round, p["net"] + ":%")).fetchone()[0]
+                if p["net"] not in counts:
+                    counts[p["net"]] = self.db.execute("SELECT COUNT(*) FROM feeds WHERE feed = ? AND round = ? AND id LIKE ?", (feed, round, p["net"] + ":%")).fetchone()[0]
+                pos = counts[p["net"]]
+                counts[p["net"]] += not self.db.execute("SELECT 1 FROM feeds WHERE feed = ? AND id = ?", (feed, p["id"])).fetchone()
                 self.db.execute("INSERT INTO feeds(feed, id, seen, round, pos) VALUES(?,?,?,?,?) ON CONFLICT(feed, id) DO UPDATE SET seen = excluded.seen",
                                 (feed, p["id"], time.time(), round, pos))
+            if time.time() - self.cleaned.get(feed, 0) < 600:
+                return
+            self.cleaned[feed] = time.time()
+            self.db.execute("DELETE FROM texts WHERE id NOT IN (SELECT id FROM texts ORDER BY seen DESC LIMIT 4000)")
             self.db.execute("DELETE FROM feeds WHERE feed = ? AND id NOT IN (SELECT id FROM feeds WHERE feed = ? ORDER BY seen DESC LIMIT ?)", (feed, feed, KEEP))
             self.db.execute("DELETE FROM posts WHERE seen < ? AND id NOT IN (SELECT id FROM feeds)", (time.time() - 3 * 86400,))
             self.db.execute("DELETE FROM comments WHERE id NOT IN (SELECT id FROM posts)")
@@ -219,6 +233,16 @@ class Store:
     def saved(self):
         return self._posts("SELECT data FROM saved ORDER BY at DESC")
 
+    def text(self, source, target, text, done=None):
+        """Готовый перевод. С done запоминает его, без done ищет."""
+        key = hashlib.sha1(f"{source}-{target}:{text}".encode()).hexdigest()
+        with self.lock, self.db:
+            if done is not None:
+                self.db.execute("INSERT OR REPLACE INTO texts VALUES(?,?,?)", (key, done, time.time()))
+                return done
+            row = self.db.execute("SELECT data FROM texts WHERE id = ?", (key,)).fetchone()
+        return row[0] if row else None
+
     def prefs(self):
         with self.lock:
             row = self.db.execute("SELECT data FROM prefs").fetchone()
@@ -235,3 +259,4 @@ class Store:
             for table in ("posts", "feeds", "comments", "authors", "people", "notices"):
                 self.db.execute(f"DELETE FROM {table} WHERE id LIKE ?", (like,))
             self.db.execute("DELETE FROM found WHERE parent LIKE ?", (like,))
+            self.db.execute("DELETE FROM texts")  # в переводах тоже тексты постов

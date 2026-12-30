@@ -27,8 +27,10 @@ import androidx.core.view.WindowInsetsCompat
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import android.net.http.HttpResponseCache
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
@@ -79,6 +81,8 @@ class MainActivity : Activity() {
         root.addView(ui, FrameLayout.LayoutParams(-1, -1))
         worker.execute {
             try {
+                // Картинки Threads приложение скачивает само. Без этого оно качало бы их заново при каждом показе
+                try { HttpResponseCache.install(File(cacheDir, "pictures"), 150L shl 20) } catch (_: java.io.IOException) { }
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
                 core = Python.getInstance().getModule("core.server")
                 val key = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
@@ -152,7 +156,7 @@ class MainActivity : Activity() {
 
     /** Посты открываются в одном скрытом окне, списки (люди, поиск) в другом: вернувшись к списку, его можно листать дальше. */
     private fun postPage(net: Net, what: String): NetPage = (net.id + if (what.substringAfter(":").firstOrNull()?.isDigit() == true) ":post" else ":list").let { key ->
-        postPages.getOrPut(key) { makePage(net) { postPages.remove(key) } }
+        postPages.getOrPut(key) { makePage(net) { postPages.remove(key) }.also { p -> p.expired = { postPages.remove(key)?.destroy() } } }
     }
 
     private fun caught(from: NetPage, c: Caught) {
@@ -201,6 +205,8 @@ class MainActivity : Activity() {
         // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
         // Если X уже прислал посты, сами не листаем: остальное догрузится, когда до него дочитают. Уведомления дальше не догружаются
         p.after(job, 4_000) { if (!net.exact || !p.got || what.endsWith(":!")) turn(p) }
+        // Всё пришло и новых ответов нет: не держим страницу включённой до конца срока
+        for (second in (if (net.exact) 4 else 8)..11) p.after(job, second * 1_000L) { if (p.quiet(2_500)) { p.cancel(); p.rest(); done(true) } }
         p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.rest(); done(p.got) } else load(net, what, url, 1, done) }
     }
 
@@ -380,6 +386,13 @@ class MainActivity : Activity() {
             nets[id]?.logout()
             nets[id]?.limits?.clear()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
+        }
+        /** Человек очистил загруженные посты: картинки к ним тоже не нужны. */
+        @JavascriptInterface fun clearPictures() = worker.execute {
+            try {
+                HttpResponseCache.getInstalled()?.delete()
+                HttpResponseCache.install(File(cacheDir, "pictures"), 150L shl 20)
+            } catch (_: java.io.IOException) { }
         }
         @JavascriptInterface fun canLock(): Boolean = lock.possible()
         @JavascriptInterface fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()

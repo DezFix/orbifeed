@@ -60,8 +60,21 @@ function setPref(key, value) {
   prefsTimer = setTimeout(() => api("prefs", prefs), 150);
 }
 
+// Место в ленте меняется при каждой остановке прокрутки, поэтому записываем его редко и ещё раз, когда приложение сворачивают
+let placeSaver;
+function savePlaces(places) {
+  prefs.places = places;
+  placeSaver ||= setTimeout(flushPlaces, 4e3);
+}
+function flushPlaces() {
+  if (!placeSaver) return;
+  clearTimeout(placeSaver);
+  placeSaver = 0;
+  api("prefs", prefs).catch(() => {});
+}
+
 async function api(path, body) {
-  const r = await fetch(`/api/${path}`, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(`/api/${path}`, body === undefined ? {} : { method: "POST", keepalive: path === "prefs", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return r.json();
 }

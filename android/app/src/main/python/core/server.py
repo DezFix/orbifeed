@@ -38,6 +38,8 @@ def create_app(key):
     app = Flask(__name__, static_folder=os.path.join(WEB, "static"), template_folder=WEB)
     app.jinja_env.policies["json.dumps_kwargs"] = {"sort_keys": False}  # порядок сетей задаёт core/nets
 
+    app.json.sort_keys = app.json.ensure_ascii = False  # короче и быстрее
+
     @app.before_request
     def guard():
         if request.host.split(":")[0] != "127.0.0.1":
@@ -108,6 +110,11 @@ def create_app(key):
     def language_file(pair, part):
         path = langs.path(pair, part)
         return send_file(path, mimetype="application/octet-stream") if path else abort(404)
+
+    @app.post("/api/texts")
+    def texts():
+        t = request.json
+        return jsonify(done=store.text(t["from"], t["to"], t["text"], t.get("done")))
 
     @app.get("/api/saved")
     def saved():

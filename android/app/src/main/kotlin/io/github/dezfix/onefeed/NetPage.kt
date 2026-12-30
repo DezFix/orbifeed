@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -30,6 +31,11 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     var got = false
     /** Сколько ответов с постами пришло. */
     var news = 0
+        set(value) { field = value; newsAt = android.os.SystemClock.elapsedRealtime() }
+    private var newsAt = 0L
+
+    /** Посты пришли, и новых ответов уже ms миллисекунд нет. */
+    fun quiet(ms: Long) = got && android.os.SystemClock.elapsedRealtime() - newsAt > ms
 
     init {
         web.settings.apply {
@@ -68,6 +74,9 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     /** Который адрес открыт по счёту. */
     var visit = 0
         private set
+    /** Страница давно никому не нужна. */
+    var expired: () -> Unit = {}
+    private val old = Runnable { expired() }
     private val sleep = Runnable { needed = false; settle() }
 
     fun wake() { main.removeCallbacks(sleep); needed = true; settle() }
@@ -76,7 +85,7 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     fun rest(id: Int = visit) {
         if (id != visit) return
         main.removeCallbacks(sleep)
-        main.postDelayed(sleep, 5_000)
+        main.postDelayed(sleep, 3_000)
     }
 
     fun onScreen(on: Boolean) { onScreen = on; settle() }
@@ -85,7 +94,11 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         val run = needed && onScreen
         if (run == awake) return
         awake = run
+        // Невидимую страницу Android не рисует, а видимая лежит под лентой и рисуется в каждом кадре прокрутки
+        web.visibility = if (run) View.VISIBLE else View.INVISIBLE
         if (run) web.onResume() else web.onPause()
+        main.removeCallbacks(old)
+        if (!run) main.postDelayed(old, 10 * 60_000L)
     }
 
     /** Отменяет ожидание прошлой задачи и запускает новую. */
@@ -115,6 +128,7 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     fun destroy() {
         cancel()
         main.removeCallbacks(sleep)
+        main.removeCallbacks(old)
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
     }

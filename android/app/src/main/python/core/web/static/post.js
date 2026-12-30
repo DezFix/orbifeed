@@ -32,7 +32,7 @@ function mediaHtml(p) {
   const open = (m) => `data-do="media" data-key="${esc(p.id)}" data-i="${media.indexOf(m)}"`;
   const ratio = (m) => (m.w && m.h ? `style="aspect-ratio:${Math.min(1.91, Math.max(0.8, m.w / m.h))}"` : "");
   const grid = photos.length ? `<div class="photos n${Math.min(photos.length, 4)}" ${photos.length === 1 ? ratio(photos[0]) : ""}>${photos.slice(0, 4).map((m, i) =>
-    `<button ${open(m)} aria-label="Открыть фото ${i + 1}: ${esc(m.alt || "без описания")}"><img src="${esc(m.url)}" alt="" loading="lazy">${i === 3 && rest > 0 ? `<span class="rest">+${rest}</span>` : ""}</button>`).join("")}</div>` : "";
+    `<button ${open(m)} aria-label="Открыть фото ${i + 1}: ${esc(m.alt || "без описания")}"><img src="${esc(m.thumb || (photos.length > 1 ? sized(m.url, "small") : m.url))}" alt="" loading="lazy" decoding="async">${i === 3 && rest > 0 ? `<span class="rest">+${rest}</span>` : ""}</button>`).join("")}</div>` : "";
   return grid + media.filter((m) => m.type !== "photo").map((m) => `<button class="clip" ${ratio(m)} ${open(m)} aria-label="${m.type === "gif" ? "Открыть гифку" : `Смотреть видео${m.sec ? `, ${clock(m.sec)}` : ""}`}">
     <video src="${esc(videoUrl(m.url))}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="${m.poster ? "none" : "metadata"}" playsinline muted loop data-kind="${m.type}" tabindex="-1"></video>
     <span class="play"></span><span class="tag">${m.type === "gif" ? "GIF" : m.sec ? clock(m.sec) : "Видео"}</span></button>`).join("");

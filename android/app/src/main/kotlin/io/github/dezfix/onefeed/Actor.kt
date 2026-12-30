@@ -30,7 +30,7 @@ class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit
         if (net.limits.blocked()) while (queue.isNotEmpty()) tell(queue.removeFirst(), ok = false, clicked = false)
         val act = queue.removeFirstOrNull()
         now = act
-        if (act == null) { main.postDelayed(rest, 30_000); return } // лишнее окно зря занимает память
+        if (act == null) { page?.rest(); main.postDelayed(rest, 30_000); return } // лишнее окно зря занимает память
         val p = page ?: makePage { died() }.also { page = it }
         val job = p.start(act.url)
         p.poll(job, act.call, tries) { ok ->
