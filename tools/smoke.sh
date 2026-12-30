@@ -1,6 +1,9 @@
 #!/bin/bash
-# Запускается на GitHub: ставит APK на эмулятор и проверяет, что экраны открылись.
+# Запускается на GitHub: ставит APK на эмулятор и проходит путь до страниц входа.
 mkdir -p shots
+fail=0
+shot() { adb exec-out screencap -p > "shots/$1.png"; }
+tap() { python3 tools/tap.py "$@" || fail=1; sleep "${WAIT:-2}"; }
 adb install -r one-feed.apk || exit 1
 adb logcat -c
 adb shell am start -W -n io.github.dezfix.onefeed/.MainActivity
@@ -8,13 +11,16 @@ for i in $(seq 60); do
   adb logcat -d -s onefeed:I | grep -q ui-ready && ready=1 && break
   sleep 2
 done
-sleep 4
-adb exec-out screencap -p > shots/1-welcome.png
-# Кнопка «Сразу ко входу», затем первая сеть: открывается настоящая страница входа
-size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); W=${size%x*}; H=${size#*x}
-adb shell input tap $((W / 2)) $((H * 92 / 100)); sleep 2
-adb exec-out screencap -p > shots/2-accounts.png
-adb logcat -d | grep -E "onefeed|chaquopy|python|AndroidRuntime|chromium" | tail -80 > shots/log.txt
-cat shots/log.txt
-if [ -z "$ready" ]; then echo "Экраны не открылись"; exit 1; fi
-if adb logcat -d | grep -q "FATAL EXCEPTION"; then echo "Приложение упало"; exit 1; fi
+sleep 4; shot 1-welcome
+tap "Сразу ко входу"; shot 2-accounts
+WAIT=20 tap "X"; shot 3-login-x
+tap "Закрыть"
+WAIT=20 tap "Threads"; shot 4-login-threads
+tap "Закрыть"
+tap "Войти позже"; shot 5-feed
+tap "Настройки"; shot 6-settings
+adb logcat -d > shots/full.txt
+grep -E "onefeed|python|AndroidRuntime|chromium" shots/full.txt | tail -60
+[ -n "$ready" ] || { echo "Экраны не открылись"; fail=1; }
+grep -q "FATAL EXCEPTION" shots/full.txt && { echo "Приложение упало"; fail=1; }
+exit $fail
