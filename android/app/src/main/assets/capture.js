@@ -2,9 +2,9 @@
 (() => {
   if (window.top !== window || window.__feed) return;
   window.__feed = true;
-  const WANT = new RegExp(__CAPTURE__), MARKER = __MARKER__, EXACT = __EXACT__;
+  const WANT = new RegExp(__CAPTURE__), MARKERS = __MARKER__, EXACT = __EXACT__;
   const send = (url, status, body) => {
-    const useful = !!body && body.includes(MARKER);
+    const useful = !!body && MARKERS.some((m) => body.includes(m));
     // Без постов сообщаем только сам факт ответа: пустая лента и ошибка — тоже результат
     if (useful || (url !== "embedded" && (EXACT || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, page: location.href, body: useful ? body : "" }));
   };

@@ -14,17 +14,21 @@ class Net(private val c: JSONObject) {
     val login: String = c.getString("login")
     val notices: String = c.getString("notices")
     val prepareJs: String = c.getString("prepare_js")
-    val likeJs: String = c.getString("like_js")
+    fun actJs(kind: String): String = c.getJSONObject("acts").getString(kind)
     val capture: String = c.getString("capture")
     /** Адрес ответа однозначно говорит, какая это лента. */
     val exact: Boolean = c.getBoolean("exact")
-    val marker: String = c.getString("marker")
+    val marker: JSONArray = c.getJSONArray("marker")
     val origins: Set<String> = c.getJSONArray("origins").strings().toSet()
     private val sites = c.getJSONArray("sites").strings()
 
     fun feedUrl(feed: String): String = c.getJSONObject("feeds").getString(feed)
     fun publishUrl(text: String): String = c.getString("publish").replace("{text}", Uri.encode(text))
-    fun replyUrl(key: String, postUrl: String): String = c.getString("reply").ifEmpty { postUrl }.replace("{key}", key)
+    fun replyUrl(key: String, postUrl: String, text: String): String =
+        c.getString("reply").ifEmpty { postUrl }.replace("{key}", key).replace("{text}", Uri.encode(text))
+    fun profileUrl(user: String): String = c.getString("profile").replace("{user}", Uri.encode(user))
+    /** kind: p — посты, u — люди. */
+    fun searchUrl(kind: String, text: String): String = c.getJSONObject("search").getString(kind).replace("{text}", Uri.encode(text))
 
     fun owns(url: String): Boolean {
         val host = Uri.parse(url).host ?: return false

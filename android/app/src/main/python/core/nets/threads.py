@@ -1,5 +1,5 @@
 """Threads: описание сети и разбор ответов, которые получает её страница."""
-from .base import as_quote, clean_link, dig, documents, host, new_post, safely, walk, web_url
+from .base import as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
 
 CONFIG = {
     "id": "t", "name": "Threads", "limit": 500, "color": "#b8246a", "dark": "#f58bb9",
@@ -12,22 +12,81 @@ CONFIG = {
     "notices": "https://www.threads.com/activity",
     "publish": "https://www.threads.com/intent/post?text={text}",
     "reply": "",  # отвечаем на странице самого поста
+    "profile": "https://www.threads.com/@{user}",
+    "search": {"p": "https://www.threads.com/search?q={text}&serp_type=default", "u": "https://www.threads.com/search?q={text}&serp_type=default"},
+    "post_link": r"^/(?:@[^/]+/post|t)/([\w-]+)",
+    "person_link": r"^/@([\w.]+)/?$",
+    "short_codes": True,  # в адресе поста не номер, а его короткая запись
     "capture": "/graphql",
     "exact": False,
-    "marker": "thread_items",
+    "marker": ["thread_items", "follower_count"],
     "prepare_js": "",
-    "like_js": """function(key, on) {
-      const labels = { off: ['Like', 'Нравится', 'Поставить "Нравится"', 'Подобається', 'Вподобати'],
-                       on: ['Unlike', 'Не нравится', 'Больше не нравится', 'Не подобається', 'Скасувати вподобання'] };
-      const code = location.pathname.split('/post/')[1]?.split('/')[0];
-      const post = [...document.querySelectorAll('[data-pressable-container]')].find((a) => a.querySelector(`a[href*="/post/${code}"]`));
-      if (!code || !post) return 'wait';
-      const find = (names) => [...post.querySelectorAll('svg[aria-label]')].find((s) => names.includes(s.getAttribute('aria-label')));
-      if (find(on ? labels.on : labels.off)) return 'done';
-      const icon = find(on ? labels.off : labels.on);
-      if (icon && !window.__clicked) { window.__clicked = true; icon.closest('[role="button"], button')?.click(); }
-      return 'wait';
-    }""",
+    "own_notices": False,
+    # Кнопки Threads различаются только подписями, поэтому здесь подписи на трёх языках
+    "acts": {
+        "like": """function(key, on) {
+          const labels = { off: ['Like', 'Нравится', 'Поставить "Нравится"', 'Подобається', 'Вподобати'],
+                           on: ['Unlike', 'Не нравится', 'Больше не нравится', 'Не подобається', 'Скасувати вподобання'] };
+          const code = location.pathname.split('/post/')[1]?.split('/')[0];
+          const post = [...document.querySelectorAll('[data-pressable-container]')].find((a) => a.querySelector(`a[href*="/post/${code}"]`));
+          if (!code || !post) return 'wait';
+          const find = (names) => [...post.querySelectorAll('svg[aria-label]')].find((s) => names.includes(s.getAttribute('aria-label')));
+          if (find(on ? labels.on : labels.off)) return 'done';
+          const icon = find(on ? labels.off : labels.on);
+          if (icon && !window.__clicked) { window.__clicked = 1; icon.closest('[role="button"], button')?.click(); }
+          return 'wait';
+        }""",
+        "repost": """function(key, on) {
+          const code = location.pathname.split('/post/')[1]?.split('/')[0];
+          const post = [...document.querySelectorAll('[data-pressable-container]')].find((a) => a.querySelector(`a[href*="/post/${code}"]`));
+          if (!code || !post) return 'wait';
+          if (window.__clicked === 2) return document.querySelector('[role="menu"]') ? 'wait' : 'done';
+          const names = on ? ['Repost', 'Сделать репост', 'Репост', 'Репостнути', 'Поширити'] : ['Remove', 'Remove repost', 'Удалить', 'Удалить репост', 'Вилучити', 'Видалити'];
+          if (window.__clicked === 1) {
+            const item = [...document.querySelectorAll('[role="menuitem"], [role="menu"] [role="button"]')].find((b) => names.includes(b.textContent.trim()));
+            if (item) { window.__clicked = 2; item.click(); }
+            return 'wait';
+          }
+          const icon = [...post.querySelectorAll('svg[aria-label]')].find((s) => ['Repost', 'Reposted', 'Репост', 'Сделать репост', 'Поширити', 'Репостнути'].includes(s.getAttribute('aria-label')));
+          if (icon) { window.__clicked = 1; icon.closest('[role="button"], button')?.click(); }
+          return 'wait';
+        }""",
+        "follow": """function(user, on) {
+          const off = ['Follow', 'Follow back', 'Подписаться', 'Подписаться в ответ', 'Стежити', 'Підписатися', 'Стежити у відповідь'];
+          const yes = ['Following', 'Requested', 'Подписки', 'Вы подписаны', 'Запрос отправлен', 'Відстежується', 'Ви стежите', 'Запит надіслано'];
+          const sure = ['Unfollow', 'Отменить подписку', 'Не стежити', 'Скасувати підписку'];
+          const find = (names) => [...document.querySelectorAll('[role="button"], button')].find((b) => names.includes(b.textContent.trim()));
+          const now = find([...off, ...yes]);
+          if (!now) return 'wait';
+          if (window.__clicked === 1 && !on) { const b = find(sure); if (b) { window.__clicked = 2; b.click(); return 'wait'; } }
+          if (yes.includes(now.textContent.trim()) === on) return 'done';
+          if (!window.__clicked) { window.__clicked = 1; now.click(); }
+          return 'wait';
+        }""",
+        "send": """function(text, reply) {
+          const post = ['Post', 'Опубликовать', 'Опублікувати'];
+          const box = [...document.querySelectorAll('[contenteditable="true"]')].at(-1);
+          if (window.__clicked) return box && box.textContent.trim() ? 'wait' : 'done';
+          if (!box) {
+            if (reply && !window.__opened) {
+              const code = location.pathname.split('/post/')[1]?.split('/')[0];
+              const main = [...document.querySelectorAll('[data-pressable-container]')].find((a) => a.querySelector(`a[href*="/post/${code}"]`));
+              const icon = main && [...main.querySelectorAll('svg[aria-label]')].find((s) => ['Reply', 'Ответ', 'Ответить', 'Відповісти', 'Відповідь', 'Comment'].includes(s.getAttribute('aria-label')));
+              if (icon) { window.__opened = 1; icon.closest('[role="button"], button')?.click(); }
+            }
+            return 'wait';
+          }
+          if (!box.textContent.trim()) {
+            if (!window.__typed) { window.__typed = 1; box.focus(); document.execCommand('insertText', false, text); }
+            return 'wait';
+          }
+          const scope = box.closest('[role="dialog"]') || document;
+          const button = [...scope.querySelectorAll('[role="button"], button')].filter((b) => post.includes(b.textContent.trim())).at(-1);
+          if (!button || button.getAttribute('aria-disabled') === 'true') return 'wait';
+          window.__clicked = 1; button.click();
+          return 'wait';
+        }""",
+    },
 }
 
 
@@ -37,9 +96,30 @@ def feed_of(url, page, asked):
     return "me" if "/for_you" in page else asked
 
 
-def parse(text):
-    threads = [t for doc in documents(text) for t in walk(doc, "thread_items")]
-    return safely(threads, lambda t: convert(dig(t, "thread_items", 0, "post")))
+def parse(text, every=False):
+    """every: все посты цепочки (нужно на странице поста), иначе только первый."""
+    chains = [t["thread_items"] for doc in documents(text) for t in walk(doc, "thread_items") if isinstance(t["thread_items"], list)]
+    return safely([i for chain in chains for i in (chain if every else chain[:1])], lambda i: convert(i.get("post")))
+
+
+def people(text):
+    found = [u for doc in documents(text) for u in walk(doc, "follower_count")]
+    return safely(found, convert_person)
+
+
+def convert_person(u):
+    if not u.get("username") or "biography" not in u:
+        return None
+    ties = u.get("friendship_status") or {}
+    return new_person(
+        "t", u["username"], url=f"https://www.threads.com/@{u['username']}", name=u.get("full_name") or u["username"],
+        avatar=web_url((u.get("hd_profile_pic_versions") or [{}])[-1].get("url") or u.get("profile_pic_url")), about=u.get("biography") or "",
+        followers=u.get("follower_count") or 0, following=bool(ties.get("following")), follows_you=bool(ties.get("followed_by")),
+        closed=bool(u.get("text_post_app_is_private")))
+
+
+def notices(text):
+    return []  # устройство ответа пока неизвестно: уведомления Threads открываются на его странице
 
 
 def convert(post, nested=False):
@@ -75,7 +155,7 @@ def convert_media(m):
     size = {"w": m.get("original_width") or 0, "h": m.get("original_height") or 0, "alt": m.get("accessibility_caption") or ""}
     video = web_url(dig(m, "video_versions", 0, "url"))
     if video:
-        return {"type": "video", "url": video, "poster": picture, **size}
+        return {"type": "video", "url": video, "poster": picture, "sec": round(m.get("video_duration") or 0), **size}
     return {"type": "photo", "url": picture, "poster": "", **size} if picture else None
 
 

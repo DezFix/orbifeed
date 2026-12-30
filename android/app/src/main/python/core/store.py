@@ -12,6 +12,9 @@ CREATE TABLE IF NOT EXISTS feeds(feed TEXT, id TEXT, seen REAL, PRIMARY KEY(feed
 CREATE TABLE IF NOT EXISTS comments(parent TEXT, id TEXT, pos INTEGER, PRIMARY KEY(parent, id));
 CREATE TABLE IF NOT EXISTS saved(id TEXT PRIMARY KEY, data TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS authors(id TEXT PRIMARY KEY, weight REAL);
+CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, data TEXT, seen REAL);
+CREATE TABLE IF NOT EXISTS found(parent TEXT, id TEXT, data TEXT, seen REAL, PRIMARY KEY(parent, id));
+CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS prefs(one INTEGER PRIMARY KEY CHECK(one = 1), data TEXT);
 """
 
@@ -41,6 +44,8 @@ class Store:
                 self.db.execute("INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (feed, p["id"], time.time()))
             self.db.execute("DELETE FROM feeds WHERE feed = ? AND id NOT IN (SELECT id FROM feeds WHERE feed = ? ORDER BY seen DESC LIMIT ?)", (feed, feed, KEEP))
             self.db.execute("DELETE FROM posts WHERE seen < ? AND id NOT IN (SELECT id FROM feeds)", (time.time() - 3 * 86400,))
+            self.db.execute("DELETE FROM comments WHERE id NOT IN (SELECT id FROM posts)")
+            self.db.execute("DELETE FROM people WHERE seen < ?", (time.time() - 30 * 86400,))
 
     def add_thread(self, parent, posts):
         main = next((p for p in posts if p["id"] == parent), None) or self.post(parent)
@@ -54,6 +59,79 @@ class Store:
                 self._put(p)
                 self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,?)", (parent, p["id"], start + i))
         return len(replies)
+
+    def add_person(self, person_id, people, posts):
+        """Страница человека: он сам и его посты. Чужое, что сеть подмешала на страницу, пропускаем."""
+        same = [p for p in people if p["id"].lower() == person_id.lower()]
+        user = person_id.split("@", 1)[1].lower()
+        own = [p for p in posts if p["user"].lower() == user or p["by"]]
+        with self.lock, self.db:
+            for p in same:
+                self.db.execute("INSERT OR REPLACE INTO people VALUES(?,?,?)", (person_id.lower(), json.dumps(p, ensure_ascii=False), time.time()))
+            for p in own:
+                self._put(p)
+                self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,0)", (person_id.lower(), p["id"]))
+        return len(same) + len(own)
+
+    def person(self, person_id):
+        key = person_id.lower()
+        with self.lock:
+            row = self.db.execute("SELECT data FROM people WHERE id = ?", (key,)).fetchone()
+        posts = self._posts("SELECT p.data FROM comments c JOIN posts p USING(id) WHERE c.parent = ? ORDER BY p.ts DESC LIMIT 300", (key,))
+        return {"person": json.loads(row[0]) if row else None, "posts": posts}
+
+    def add_found(self, query, people, posts):
+        """Поиск. query вида «x:?u:слово» (люди) или «x:?p:слово» (посты)."""
+        if "?u:" in query:
+            # Threads в поиске присылает посты: показываем их авторов
+            seen = {p["id"].lower(): p for p in [*({"id": f"{p['net']}:@{p['user']}", "net": p["net"], "user": p["user"], "name": p["name"],
+                                                    "avatar": p["avatar"], "about": "", "followers": None} for p in posts), *people]}
+            people, posts = list(seen.values()), []
+        else:
+            people = []
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM found WHERE seen < ?", (time.time() - 86400,))
+            for p in people:
+                self.db.execute("INSERT OR REPLACE INTO found VALUES(?,?,?,?)", (query, p["id"].lower(), json.dumps(p, ensure_ascii=False), time.time()))
+            start = self.db.execute("SELECT COUNT(*) FROM comments WHERE parent = ?", (query,)).fetchone()[0]
+            for i, p in enumerate(posts):
+                self._put(p)
+                self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,?)", (query, p["id"], start + i))
+        return len(people) + len(posts)
+
+    def found(self, query):
+        with self.lock:
+            people = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM found WHERE parent = ? ORDER BY seen", (query,))]
+        return {"people": people, "posts": self.comments(query)}
+
+    def set_following(self, person_id, on):
+        person = self.person(person_id)["person"]
+        if person and person["following"] != on:
+            person["following"] = on
+            person["followers"] = max(0, person["followers"] + (1 if on else -1))
+            with self.lock, self.db:
+                self.db.execute("UPDATE people SET data = ? WHERE id = ?", (json.dumps(person, ensure_ascii=False), person_id.lower()))
+
+    def add_notices(self, notices):
+        with self.lock, self.db:
+            for n in notices:
+                if n["post"]:
+                    self._put(n["post"])
+                self.db.execute("INSERT OR REPLACE INTO notices VALUES(?,?,?)", (n["id"], n["ts"], json.dumps(n, ensure_ascii=False)))
+            self.db.execute("DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY ts DESC LIMIT 300)")
+        return len(notices)
+
+    def notices(self):
+        with self.lock:
+            return [json.loads(r[0]) for r in self.db.execute("SELECT data FROM notices ORDER BY ts DESC LIMIT 100")]
+
+    def set_reposted(self, post_id, on):
+        post = self.post(post_id)
+        if post and post["reposted"] != on:
+            post.pop("saved", None)
+            post.update(reposted=on, reposts=max(0, post["reposts"] + (1 if on else -1)))
+            with self.lock, self.db:
+                self._put(post)
 
     def post(self, post_id):
         found = self._posts("SELECT data FROM posts WHERE id = ? UNION ALL SELECT data FROM saved WHERE id = ? LIMIT 1", (post_id, post_id))
@@ -120,5 +198,6 @@ class Store:
         """Без net очищает весь кэш, с net убирает посты одной сети. Сохранённое остаётся."""
         with self.lock, self.db:
             like = f"{net}:%" if net else "%"
-            for table in ("posts", "feeds", "comments", "authors"):
+            for table in ("posts", "feeds", "comments", "authors", "people", "notices"):
                 self.db.execute(f"DELETE FROM {table} WHERE id LIKE ?", (like,))
+            self.db.execute("DELETE FROM found WHERE parent LIKE ?", (like,))

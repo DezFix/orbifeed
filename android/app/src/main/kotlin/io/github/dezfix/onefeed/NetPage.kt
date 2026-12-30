@@ -24,6 +24,8 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     val web = WebView(context)
     var feed = ""
     var post = ""
+    /** Прочитано ли что-нибудь для текущей страницы. */
+    var got = false
 
     init {
         web.settings.apply {
@@ -47,7 +49,7 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
                 val data = message.data
                 if (isMainFrame && data != null) JSONObject(data).let { onCaught(this, Caught(it.getString("url"), it.getString("page"), it.getInt("status"), it.getString("body"))) }
             }
-            val script = captureJs.replace("__CAPTURE__", JSONObject.quote(net.capture)).replace("__MARKER__", JSONObject.quote(net.marker))
+            val script = captureJs.replace("__CAPTURE__", JSONObject.quote(net.capture)).replace("__MARKER__", net.marker.toString())
                 .replace("__EXACT__", net.exact.toString())
             WebViewCompat.addDocumentStartJavaScript(web, script, net.origins)
         }

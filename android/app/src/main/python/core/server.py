@@ -2,23 +2,31 @@
 import hmac
 import json
 import logging
+import mimetypes
 import os
 import threading
 
-from flask import Flask, abort, jsonify, make_response, redirect, render_template, request
+from flask import Flask, abort, jsonify, make_response, redirect, render_template, request, send_file
 
+from .langs import Langs
 from .nets import NETS
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-CSP = ("default-src 'none'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
+CSP = ("default-src 'none'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
        "media-src https: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
+# На Android нет системного списка типов файлов
+mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("image/webp", ".webp")
+
 store = None
+langs = None
 
 
 def public_nets():
-    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark")} for n, m in NETS.items()}
+    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "short_codes", "own_notices")} for n, m in NETS.items()}
 
 
 def nets_json():
@@ -59,10 +67,42 @@ def create_app(key):
 
     @app.get("/api/post/<post_id>")
     def post(post_id):
-        found = store.post(post_id)
-        if not found:
-            abort(404)
-        return jsonify({"post": found, "comments": store.comments(post_id)})
+        return jsonify({"post": store.post(post_id), "comments": store.comments(post_id)})
+
+    @app.get("/api/person/<person_id>")
+    def person(person_id):
+        return jsonify(store.person(person_id))
+
+    @app.get("/api/found")
+    def found():
+        return jsonify(store.found(request.args.get("q", "")))
+
+    @app.post("/api/followed")
+    def followed():
+        store.set_following(request.json["id"], bool(request.json["on"]))
+        return jsonify(ok=True)
+
+    @app.get("/api/notices")
+    def notices():
+        return jsonify(store.notices())
+
+    @app.post("/api/reposted")
+    def reposted():
+        store.set_reposted(request.json["id"], bool(request.json["on"]))
+        return jsonify(ok=True)
+
+    @app.route("/api/langs", methods=["GET", "POST", "DELETE"])
+    def languages():
+        if request.method == "DELETE":
+            langs.remove()
+        elif request.method == "POST":
+            langs.get(request.json["pair"])
+        return jsonify(langs.state())
+
+    @app.get("/api/langs/<pair>/<part>")
+    def language_file(pair, part):
+        path = langs.path(pair, part)
+        return send_file(path, mimetype="application/octet-stream") if path else abort(404)
 
     @app.get("/api/saved")
     def saved():
@@ -94,13 +134,24 @@ def create_app(key):
 def ingest(net, url, page, feed, post, body):
     """Принимает ответ страницы от оболочки. Возвращает, сколько постов удалось прочитать."""
     module = NETS[net]
-    posts = module.parse(body)
+    # post говорит, что открыто на скрытой странице: «x:123» пост, «x:@имя» человек, «x:!» уведомления, «x:?p:слово» поиск, пусто — лента
+    what = post.partition(":")[2][:1]
+    if what == "!":
+        return store.add_notices(module.notices(body))
+    if what == "@":
+        return store.add_person(post, module.people(body), module.parse(body))
+    if what == "?":
+        return store.add_found(post, module.people(body), module.parse(body))
+    posts = module.parse(body, every=bool(post))
     if not posts:
         return 0
     if post:
         store.add_thread(post, posts)
     else:
-        store.add_feed(module.feed_of(url, page, feed), posts)
+        name = module.feed_of(url, page, feed)
+        if not name:
+            return 0
+        store.add_feed(name, posts)
     return len(posts)
 
 
@@ -115,9 +166,10 @@ def post_info(post_id):
 
 def start(data_dir, key, port=0):
     from werkzeug.serving import make_server
-    global store
+    global store, langs
     logging.getLogger("werkzeug").setLevel(logging.ERROR)  # адреса с ключом не должны попадать в журнал
     store = Store(os.path.join(data_dir, "feed.db"))
+    langs = Langs(os.path.join(data_dir, "langs"))
     server = make_server("127.0.0.1", port, create_app(key), threaded=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server.server_port

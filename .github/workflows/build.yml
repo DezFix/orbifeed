@@ -86,6 +86,7 @@ jobs:
   # Прошедшая все проверки версия уходит в открытый репозиторий, оттуда её берёт само приложение
   publish:
     needs: emulator
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

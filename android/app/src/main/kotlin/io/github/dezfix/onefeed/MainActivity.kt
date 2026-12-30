@@ -2,10 +2,14 @@ package io.github.dezfix.onefeed
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -33,7 +37,8 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor() // порядок ответов важен, поэтому поток один
     private lateinit var root: FrameLayout
-    private lateinit var ui: WebView
+    internal lateinit var ui: WebView
+        private set
     private lateinit var core: PyObject
     private lateinit var blocker: Blocker
     private lateinit var captureJs: String
@@ -42,8 +47,9 @@ class MainActivity : Activity() {
     @Volatile private var prefs = Prefs()
     private val loaders = HashMap<String, FeedLoader>()
     private val postPages = HashMap<String, NetPage>()
-    private val likes = HashMap<String, ArrayDeque<Pair<JSONObject, Boolean>>>()
+    private val actors = HashMap<String, Actor>()
     private var panel: Panel? = null
+    private var waiting: Pair<String, String>? = null
     private lateinit var updater: Updater
 
     override fun onCreate(state: Bundle?) {
@@ -104,13 +110,17 @@ class MainActivity : Activity() {
     private fun makePage(net: Net, died: (NetPage) -> Unit) =
         NetPage(this, net, captureJs, ::caught, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) }
 
+    private fun actor(net: Net) = actors.getOrPut(net.id) {
+        Actor(net, { died -> NetPage(this, net, captureJs, { _, _ -> }, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) } }) { result -> tell("acted", result) }
+    }
+
     private fun loader(net: Net) = loaders.getOrPut(net.id) {
         FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
             tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
         }
     }
 
-    private fun postPage(net: Net): NetPage = postPages.getOrPut(net.id) { makePage(net) { postPages.remove(net.id); likes.remove(net.id) } }
+    private fun postPage(net: Net): NetPage = postPages.getOrPut(net.id) { makePage(net) { postPages.remove(net.id) } }
 
     private fun caught(from: NetPage, c: Caught) {
         val feed = from.feed
@@ -121,7 +131,7 @@ class MainActivity : Activity() {
             if (c.body.isNotEmpty()) count = try { core.callAttr("ingest", net.id, c.url, c.page, feed, post, c.body).toInt() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); 0 }
             val what = if (net.exact) c.url.substringBefore('?').substringAfterLast('/') else "ответ"
             Log.add(net.name, "$what, код ${c.status}, постов $count")
-            if (post.isNotEmpty()) { if (count > 0) tell("thread", JSONObject().put("post", post)); return@execute }
+            if (post.isNotEmpty()) { if (count > 0) { runOnUiThread { if (from.post == post) from.got = true }; tell("thread", JSONObject().put("post", post)) }; return@execute }
             val real = core.callAttr("feed_of", net.id, c.url, c.page, feed).toString()
             if (count > 0) tell("feed", JSONObject().put("net", net.id).put("feed", real).put("count", count))
             runOnUiThread {
@@ -140,33 +150,29 @@ class MainActivity : Activity() {
         tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
     }
 
-    private fun openPost(post: JSONObject) {
-        val net = nets[post.getString("net")] ?: return
-        val id = post.getString("id")
-        val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", id).put("ok", ok)) }
+    /** Открывает в скрытом окне пост («x:123»), человека («x:@имя»), уведомления («x:!») или поиск («x:?p:слово»). */
+    private fun visit(what: String, url: String) {
+        val net = nets[what.substringBefore(":")] ?: return
+        val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", what).put("ok", ok)) }
         if (!net.loggedIn() || !NetPage.supported()) return done(false)
-        val p = postPage(net)
-        p.post = id
-        val job = p.start(post.getString("url"))
-        // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
-        p.after(job, 4_000) { p.web.evaluateJavascript(SCROLL, null) }
-        p.after(job, 12_000) { done(true); nextLike(net) }
+        load(net, what, url, 0, done)
     }
 
-    /** Лайки нажимаются на странице поста по одному. */
-    private fun nextLike(net: Net) {
-        val queue = likes[net.id] ?: return
-        val (post, on) = queue.firstOrNull() ?: return
-        val id = post.getString("id")
+    private fun load(net: Net, what: String, url: String, attempt: Int, done: (Boolean) -> Unit) {
         val p = postPage(net)
-        val same = p.post == id
-        p.post = id
-        val job = p.start(if (same) null else post.getString("url"))
-        p.web.evaluateJavascript("window.__clicked = false", null)
-        p.poll(job, "(${net.likeJs})(${JSONObject.quote(post.getString("key"))}, $on)", 40) { ok ->
-            tell("liked", JSONObject().put("id", id).put("on", on).put("ok", ok))
-            p.after(job, 1_500) { queue.removeFirstOrNull(); nextLike(net) }
-        }
+        p.post = what
+        p.got = false
+        val job = p.start(url)
+        // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
+        p.after(job, 4_000) { p.web.evaluateJavascript(SCROLL, null) }
+        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1) done(p.got) else load(net, what, url, 1, done) }
+    }
+
+    private fun address(net: Net, rest: String) = when {
+        rest == "!" -> net.notices
+        rest.startsWith("@") -> net.profileUrl(rest.drop(1))
+        rest.startsWith("?") -> net.searchUrl(rest.substring(1, 2), rest.drop(3))
+        else -> null
     }
 
     private fun post(id: String, action: (JSONObject) -> Unit) = worker.execute {
@@ -197,6 +203,32 @@ class MainActivity : Activity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) { show(null, url) }
     }
 
+    /** Фото и видео сохраняет загрузчик Android в «Загрузки», ход видно в уведомлениях. */
+    private fun saveFile(url: String, name: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https") return
+        if (android.os.Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            waiting = url to name
+            return requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), SAVE)
+        }
+        val ok = try {
+            getSystemService(DownloadManager::class.java).enqueue(DownloadManager.Request(uri).setTitle(name)
+                .addRequestHeader("User-Agent", "Mozilla/5.0")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name.replace(Regex("[^\\w.-]"), "_")))
+            true
+        } catch (_: Exception) { false }
+        tell("savedFile", JSONObject().put("ok", ok))
+    }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, names, results)
+        val file = waiting ?: return
+        waiting = null
+        if (code == SAVE && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) saveFile(file.first, file.second)
+        else tell("savedFile", JSONObject().put("ok", false))
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         panel?.let { return it.back() }
@@ -211,7 +243,7 @@ class MainActivity : Activity() {
 
     override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.web.onPause() } }
     override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
-    override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; actors.values.forEach { it.close() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
 
     /** Команды от экранов. Доступны только странице ядра: в этом окне другие сайты не открываются. */
     inner class Bridge {
@@ -225,20 +257,53 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun refresh(feed: String, ids: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it) } }
         @JavascriptInterface fun more(feed: String, ids: String) = main {
-            ids.split(",").mapNotNull { loaders[it]?.page }.filter { it.feed == feed }.forEach { it.web.evaluateJavascript(SCROLL, null) }
+            (ids.split(",").mapNotNull { loaders[it]?.page }.filter { it.feed == feed } + postPages.values.filter { it.post == feed }).forEach { it.web.evaluateJavascript(SCROLL, null) }
         }
-        @JavascriptInterface fun openPost(id: String) = post(id) { this@MainActivity.openPost(it) }
-        @JavascriptInterface fun like(id: String, on: Boolean) = post(id) {
-            val net = nets.getValue(it.getString("net"))
-            val queue = likes.getOrPut(net.id) { ArrayDeque() }
-            queue.addLast(it to on)
-            if (queue.size == 1) nextLike(net)
+        /** url нужен только посту, которого ещё нет в хранилище: он открыт по ссылке. */
+        @JavascriptInterface fun visit(what: String, url: String) = main {
+            val net = nets[what.substringBefore(":")] ?: return@main
+            val known = address(net, what.substringAfter(":"))
+            if (known != null) this@MainActivity.visit(what, known)
+            else if (url.startsWith("https://") && net.owns(url)) this@MainActivity.visit(what, url)
+            else post(what) { this@MainActivity.visit(what, it.getString("url")) }
+        }
+        /** Нажать на странице сети: like, repost (id поста) или follow (id человека). */
+        @JavascriptInterface fun act(kind: String, id: String, on: Boolean) {
+            val net = nets[id.substringBefore(":")] ?: return
+            if (kind == "follow") {
+                val user = id.substringAfter("@")
+                return main { actor(net).add(Act(kind, id, on, net.profileUrl(user), "(${net.actJs(kind)})(${quote(user)}, $on)")) }
+            }
+            post(id) { actor(net).add(Act(kind, id, on, it.getString("url"), "(${net.actJs(kind)})(${quote(it.getString("key"))}, $on)")) }
+        }
+        /** Опубликовать пост или ответ. Нажимается один раз и сам никогда не повторяется. */
+        @JavascriptInterface fun send(id: String, text: String, replyTo: String) {
+            val net = nets[id] ?: return
+            val call = "(${net.actJs("send")})(${quote(text)}, ${replyTo.isNotEmpty()})"
+            if (replyTo.isEmpty()) return main { actor(net).add(Act("send", id, true, net.publishUrl(text), call)) }
+            post(replyTo) { actor(net).add(Act("send", id, true, net.replyUrl(it.getString("key"), it.getString("url"), text), call)) }
+        }
+        @JavascriptInterface fun share(url: String) = main {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
+        }
+        @JavascriptInterface fun save(url: String, name: String) = main { saveFile(url, name) }
+        @JavascriptInterface fun landscape(on: Boolean) = main {
+            requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        /** Язык текста определяет сам Android, без сети. Пусто — не понял. */
+        @JavascriptInterface fun language(text: String): String {
+            if (android.os.Build.VERSION.SDK_INT < 29) return ""
+            return try {
+                val found = getSystemService(android.view.textclassifier.TextClassificationManager::class.java).textClassifier
+                    .detectLanguage(android.view.textclassifier.TextLanguage.Request.Builder(text).build())
+                if (found.localeHypothesisCount == 0) "" else found.getLocale(0).language
+            } catch (_: Exception) { "" }
         }
         @JavascriptInterface fun login(id: String) = main { nets[id]?.let { show(it, it.login, login = true) } }
         @JavascriptInterface fun logout(id: String) = main {
             loaders.remove(id)?.close()
             postPages.remove(id)?.destroy()
-            likes.remove(id)
+            actors.remove(id)?.close()
             nets[id]?.logout()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
         }
@@ -255,7 +320,7 @@ class MainActivity : Activity() {
             nets[id]?.let { show(it, when { where == "notices" -> it.notices; where.startsWith("https://") && it.owns(where) -> where; else -> it.home }) }
         }
         @JavascriptInterface fun publish(id: String, text: String) = main { nets[id]?.let { show(it, it.publishUrl(text)) } }
-        @JavascriptInterface fun reply(id: String) = post(id) { p -> nets[p.getString("net")]?.let { show(it, it.replyUrl(p.getString("key"), p.getString("url"))) } }
+        @JavascriptInterface fun reply(id: String) = post(id) { p -> nets[p.getString("net")]?.let { show(it, it.replyUrl(p.getString("key"), p.getString("url"), "")) } }
     }
 
     private inner class UiClient : WebViewClient() {
@@ -280,6 +345,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val TAG = "onefeed"
+        const val SAVE = 8
         const val SCROLL = "window.scrollTo(0, document.documentElement.scrollHeight)"
         val MEDIA = listOf(".cdninstagram.com", ".fbcdn.net")
     }

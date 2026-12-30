@@ -77,13 +77,20 @@ def host(url):
 def new_post(net, key, **fields):
     post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0,
             "text": "", "likes": 0, "reposts": 0, "replies": 0, "liked": False, "reposted": False, "by": "",
-            "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "conv": ""}
+            "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "conv": ""}
     post.update(fields)
     return post
 
 
+def new_person(net, user, **fields):
+    person = {"id": f"{net}:@{user}", "net": net, "user": user, "url": "", "name": user, "avatar": "", "banner": "", "about": "",
+              "followers": 0, "follows": None, "following": False, "follows_you": False, "closed": False}
+    person.update(fields)
+    return person
+
+
 def as_quote(post):
-    return {k: post[k] for k in ("id", "name", "user", "text", "url", "media")}
+    return {k: post[k] for k in ("id", "net", "name", "user", "text", "url", "media", "lang")}
 
 
 def safely(items, convert):
