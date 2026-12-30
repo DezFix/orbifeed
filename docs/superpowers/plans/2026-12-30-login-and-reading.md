@@ -27,8 +27,8 @@
 
 ## Задачи
 
-- [ ] **1. Модули сетей.** `core/nets/base.py`, `x.py`, `threads.py`, тесты `tests/test_nets.py`. `parse(text) -> list[post]`, `feed_of(url, page, asked) -> str`.
-- [ ] **2. Хранилище и сервер.** `core/store.py`, `core/server.py`, тесты `tests/test_server.py`. `start(data_dir, key) -> port`, `ingest(net, url, page, feed, post, body) -> int`, `nets_json() -> str`.
-- [ ] **3. Экраны.** `core/web/`. События от оболочки приходят в `window.onNative(name, data)`, вызовы идут через `window.Native`.
-- [ ] **4. Оболочка.** `MainActivity.kt`, `NetPage.kt`, `Panel.kt`, `Blocker.kt`, `assets/capture.js`.
-- [ ] **5. Сборка.** `.github/workflows/build.yml`: тесты Python, список блокировки, APK, запуск на эмуляторе со снимком экрана.
+- [x] **1. Модули сетей.** `core/nets/base.py`, `x.py`, `threads.py`, тесты `tests/test_nets.py`. `parse(text) -> list[post]`, `feed_of(url, page, asked) -> str`.
+- [x] **2. Хранилище и сервер.** `core/store.py`, `core/server.py`, тесты `tests/test_server.py`. `start(data_dir, key) -> port`, `ingest(net, url, page, feed, post, body) -> int`, `nets_json() -> str`.
+- [x] **3. Экраны.** `core/web/`. События от оболочки приходят в `window.onNative(name, data)`, вызовы идут через `window.Native`.
+- [x] **4. Оболочка.** `MainActivity.kt`, `NetPage.kt`, `Panel.kt`, `Blocker.kt`, `assets/capture.js`.
+- [x] **5. Сборка.** `.github/workflows/build.yml`: тесты Python, список блокировки, APK, запуск на эмуляторе со снимком экрана.
