@@ -41,11 +41,28 @@ jobs:
             echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/key.p12"
             export SIGNING_FILE="$RUNNER_TEMP/key.p12"
           fi
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon assembleRelease assembleReleaseAndroidTest
           rm -f "$RUNNER_TEMP/key.p12"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/one-feed.apk"
+          cp app/build/outputs/apk/androidTest/release/*.apk "$GITHUB_WORKSPACE/tests.apk"
       - uses: actions/upload-artifact@v4
         with: { name: one-feed-apk, path: one-feed.apk, retention-days: 7, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: tests-apk, path: tests.apk, retention-days: 1, compression-level: 0 }
+
+  # Две независимые проверки идут одновременно, каждая на своём эмуляторе
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [loading, screens]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "*-apk", merge-multiple: true }
       - name: Место и доступ для эмулятора
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/powershell /usr/local/lib/android/sdk/ndk
@@ -61,7 +78,7 @@ jobs:
           arch: x86_64
           disable-animations: false
           disk-size: 4096M
-          script: bash tools/smoke.sh
+          script: bash tools/smoke.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screenshots, path: shots, retention-days: 7, if-no-files-found: ignore }
+        with: { name: "check-${{ matrix.part }}", path: shots, retention-days: 7, if-no-files-found: ignore }

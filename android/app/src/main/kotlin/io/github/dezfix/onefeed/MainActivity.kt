@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -40,7 +39,7 @@ class MainActivity : Activity() {
     private var origin = ""
     @Volatile private var nets: Map<String, Net> = emptyMap()
     @Volatile private var prefs = Prefs()
-    private val feedPages = HashMap<String, NetPage>()
+    private val loaders = HashMap<String, FeedLoader>()
     private val postPages = HashMap<String, NetPage>()
     private val likes = HashMap<String, ArrayDeque<Pair<JSONObject, Boolean>>>()
     private var panel: Panel? = null
@@ -76,7 +75,7 @@ class MainActivity : Activity() {
                 origin = "http://127.0.0.1:$port"
                 runOnUiThread { ui.loadUrl("$origin/open?key=$key") }
             } catch (e: Exception) {
-                Log.e(TAG, "start failed", e)
+                android.util.Log.e(TAG, "start failed", e)
                 runOnUiThread { fail("Приложение не запустилось: ${e.message}") }
             }
         }
@@ -98,36 +97,43 @@ class MainActivity : Activity() {
     private fun logins() = JSONObject().apply { nets.values.forEach { put(it.id, it.loggedIn()) } }
 
     // ---------- Скрытые страницы ----------
-    private fun page(store: HashMap<String, NetPage>, id: String): NetPage = store.getOrPut(id) {
-        NetPage(this, nets.getValue(id), captureJs, ::caught).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) }
+    private fun makePage(net: Net, died: (NetPage) -> Unit) =
+        NetPage(this, net, captureJs, ::caught, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) }
+
+    private fun loader(net: Net) = loaders.getOrPut(net.id) {
+        FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
+            tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
+        }
     }
+
+    private fun postPage(net: Net): NetPage = postPages.getOrPut(net.id) { makePage(net) { postPages.remove(net.id); likes.remove(net.id) } }
 
     private fun caught(from: NetPage, c: Caught) {
         val feed = from.feed
         val post = from.post
+        val net = from.net
         worker.execute {
-            val count = try { core.callAttr("ingest", from.net.id, c.url, c.page, feed, post, c.body).toInt() } catch (e: Exception) { Log.w(TAG, "ingest failed: ${e.javaClass.simpleName}"); 0 }
-            if (count == 0) return@execute
-            if (post.isNotEmpty()) tell("thread", JSONObject().put("post", post))
-            else {
-                val real = core.callAttr("feed_of", from.net.id, c.url, c.page, feed).toString()
-                tell("feed", JSONObject().put("net", from.net.id).put("feed", real).put("count", count))
-                if (real == feed) runOnUiThread { from.cancel(); status(from.net.id, feed, "done") }
+            var count = 0
+            if (c.body.isNotEmpty()) count = try { core.callAttr("ingest", net.id, c.url, c.page, feed, post, c.body).toInt() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); 0 }
+            val what = if (net.exact) c.url.substringBefore('?').substringAfterLast('/') else "ответ"
+            Log.add(net.name, "$what, код ${c.status}, постов $count")
+            if (post.isNotEmpty()) { if (count > 0) tell("thread", JSONObject().put("post", post)); return@execute }
+            val real = core.callAttr("feed_of", net.id, c.url, c.page, feed).toString()
+            if (count > 0) tell("feed", JSONObject().put("net", net.id).put("feed", real).put("count", count))
+            runOnUiThread {
+                // Пустой, но успешный ответ значит, что новых постов нет, это не ошибка
+                if (count > 0 || (net.exact && c.status == 200)) loaders[net.id]?.got(real)
+                else if (net.exact && c.status == 429) loaders[net.id]?.limited()
             }
         }
     }
 
-    private fun status(net: String, feed: String, state: String) = tell("status", JSONObject().put("net", net).put("feed", feed).put("state", state))
-
     private fun refresh(feed: String, id: String) {
         val net = nets[id] ?: return
-        if (!net.loggedIn()) { tell("logins", logins()); status(id, feed, "login"); return }
-        if (!NetPage.supported()) return status(id, feed, "timeout")
-        val p = page(feedPages, id)
-        p.feed = feed
-        val job = p.start(net.feedUrl(feed))
-        if (net.prepareJs.isNotEmpty()) p.poll(job, "(${net.prepareJs})(${JSONObject.quote(feed)})", 40) {}
-        p.after(job, 30_000) { status(id, feed, "timeout") }
+        val state = if (!net.loggedIn()) "login" else if (!NetPage.supported()) "old" else null
+        if (state == null) return loader(net).refresh(feed)
+        if (state == "login") tell("logins", logins())
+        tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
     }
 
     private fun openPost(post: JSONObject) {
@@ -135,7 +141,7 @@ class MainActivity : Activity() {
         val id = post.getString("id")
         val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", id).put("ok", ok)) }
         if (!net.loggedIn() || !NetPage.supported()) return done(false)
-        val p = page(postPages, net.id)
+        val p = postPage(net)
         p.post = id
         val job = p.start(post.getString("url"))
         // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
@@ -148,7 +154,7 @@ class MainActivity : Activity() {
         val queue = likes[net.id] ?: return
         val (post, on) = queue.firstOrNull() ?: return
         val id = post.getString("id")
-        val p = page(postPages, net.id)
+        val p = postPage(net)
         val same = p.post == id
         p.post = id
         val job = p.start(if (same) null else post.getString("url"))
@@ -199,16 +205,15 @@ class MainActivity : Activity() {
         if (request == Panel.PICK_FILE) panel?.filePicked(result, data)
     }
 
-    override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); allPages().forEach { it.web.onPause() } }
-    override fun onResume() { super.onResume(); allPages().forEach { it.web.onResume() } }
-    override fun onDestroy() { allPages().forEach { it.cancel(); it.web.destroy() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
-    private fun allPages() = feedPages.values + postPages.values
+    override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.web.onPause() } }
+    override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() } }
+    override fun onDestroy() { loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
 
     /** Команды от экранов. Доступны только странице ядра: в этом окне другие сайты не открываются. */
     inner class Bridge {
         private fun main(action: () -> Unit) = runOnUiThread(action)
         @JavascriptInterface fun logins(): String = this@MainActivity.logins().toString()
-        @JavascriptInterface fun ready() { Log.i(TAG, "ui-ready") }
+        @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready") }
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
             prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme") == "dark")
@@ -216,7 +221,7 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun refresh(feed: String, ids: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it) } }
         @JavascriptInterface fun more(feed: String, ids: String) = main {
-            ids.split(",").mapNotNull { feedPages[it] }.filter { it.feed == feed }.forEach { it.web.evaluateJavascript(SCROLL, null) }
+            ids.split(",").mapNotNull { loaders[it]?.page }.filter { it.feed == feed }.forEach { it.web.evaluateJavascript(SCROLL, null) }
         }
         @JavascriptInterface fun openPost(id: String) = post(id) { this@MainActivity.openPost(it) }
         @JavascriptInterface fun like(id: String, on: Boolean) = post(id) {
@@ -227,10 +232,16 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun login(id: String) = main { nets[id]?.let { show(it, it.login, login = true) } }
         @JavascriptInterface fun logout(id: String) = main {
-            listOf(feedPages, postPages).forEach { pages -> pages.remove(id)?.let { it.cancel(); root.removeView(it.web); it.web.destroy() } }
+            loaders.remove(id)?.close()
+            postPages.remove(id)?.destroy()
             likes.remove(id)
             nets[id]?.logout()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
+        }
+        @JavascriptInterface fun report(): String = "Версия ${packageManager.getPackageInfo(packageName, 0).versionName}, Android ${android.os.Build.VERSION.RELEASE}, " +
+            "WebView ${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this@MainActivity)?.versionName}\n${Log.text()}"
+        @JavascriptInterface fun copy(text: String) = main {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Диагностика", text))
         }
         @JavascriptInterface fun open(url: String) = main { openLink(url) }
         @JavascriptInterface fun page(id: String, where: String) = main {

@@ -170,3 +170,4 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 @keyframes turn { to { transform: rotate(360deg); } }
 .full .view img { display: block; width: 100%; max-height: 78vh; object-fit: contain; }
 #foot:empty { display: none; }
+.report { margin: 0; padding: 4px 16px 20px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; user-select: text; }

@@ -13,6 +13,7 @@ SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: fal
 window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]);
   const later = (n, d) => setTimeout(() => onNative(n, d), 200);
   if (name === 'logins') return JSON.stringify(shimOn);
+  if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
   if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });

@@ -1,0 +1,77 @@
+package io.github.dezfix.onefeed
+
+/**
+ * Загружает ленту одной сети и сам повторяет попытки. Состояния: done, limited (сеть просит подождать), failed.
+ * Все вызовы идут из главного потока.
+ */
+class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, private val tries: Int = 3,
+                 private val makePage: () -> NetPage, private val status: (feed: String, state: String) -> Unit) {
+    var page: NetPage? = null
+        private set
+    private var wanted = ""
+    private var attempt = 0
+
+    fun refresh(feed: String) {
+        wanted = feed
+        attempt = 0
+        next()
+    }
+
+    private fun next() {
+        if (attempt == tries) return finish("failed")
+        attempt++
+        val p = page ?: makePage().also { page = it }
+        p.feed = wanted
+        Log.add(net.name, "попытка $attempt, лента $wanted")
+        val job = p.start(net.feedUrl(wanted))
+        if (net.prepareJs.isNotEmpty()) p.poll(job, "(${net.prepareJs})(${quote(wanted)})", 200) { ok -> Log.add(net.name, if (ok) "вкладка выбрана" else "вкладка не найдена") }
+        p.after(job, firstWait * (2 + attempt) / 3) { next() } // каждая следующая попытка ждёт дольше
+    }
+
+    /** Пришёл ответ для ленты feed. */
+    fun got(feed: String) { if (feed == wanted) finish("done") }
+
+    fun limited() { if (wanted.isNotEmpty()) finish("limited") }
+
+    private fun finish(state: String) {
+        page?.cancel()
+        val feed = wanted
+        wanted = ""
+        Log.add(net.name, "итог: $state")
+        status(feed, state)
+    }
+
+    /** Android закрыл страницу, чтобы освободить память. */
+    fun died() {
+        page = null
+        Log.add(net.name, "страница закрыта системой")
+        if (wanted.isNotEmpty()) next()
+    }
+
+    /** Пока приложение свёрнуто, время ожидания не идёт. */
+    fun pause() { page?.let { if (wanted.isNotEmpty()) it.cancel(); it.web.onPause() } }
+    fun resume() {
+        page?.web?.onResume()
+        if (wanted.isNotEmpty()) { attempt = 0; next() }
+    }
+
+    fun close() {
+        wanted = ""
+        page?.destroy()
+        page = null
+    }
+}
+
+/** Короткий журнал загрузки для экрана диагностики. Без имён, текстов и адресов. Живёт только в памяти. */
+object Log {
+    private val lines = ArrayDeque<String>()
+
+    @Synchronized fun add(who: String, what: String) {
+        lines.addLast("${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date())} $who: $what")
+        if (lines.size > 80) lines.removeFirst()
+    }
+
+    @Synchronized fun text(): String = lines.joinToString("\n")
+}
+
+fun quote(text: String): String = org.json.JSONObject.quote(text)

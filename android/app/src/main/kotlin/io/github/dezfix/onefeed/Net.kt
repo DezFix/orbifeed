@@ -16,6 +16,8 @@ class Net(private val c: JSONObject) {
     val prepareJs: String = c.getString("prepare_js")
     val likeJs: String = c.getString("like_js")
     val capture: String = c.getString("capture")
+    /** Адрес ответа однозначно говорит, какая это лента. */
+    val exact: Boolean = c.getBoolean("exact")
     val marker: String = c.getString("marker")
     val origins: Set<String> = c.getJSONArray("origins").strings().toSet()
     private val sites = c.getJSONArray("sites").strings()

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Запускается на GitHub: ставит APK на эмулятор и проходит путь до страниц входа.
+# Запускается на GitHub: ставит APK на эмулятор.
+# loading — тесты загрузки ленты, screens — путь по экранам до страниц входа.
 mkdir -p shots
 fail=0
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
@@ -7,7 +8,15 @@ tap() { python3 tools/tap.py "$@" || fail=1; sleep "${WAIT:-2}"; }
 adb install -r one-feed.apk || exit 1
 # Окна о зависании самого эмулятора не должны закрывать экран
 adb shell settings put global hide_error_dialogs 1
-sleep 20
+sleep 10
+# Загрузка ленты на поддельной странице: повтор, пустой ответ, ограничение
+if [ "$1" = loading ]; then
+adb install -r tests.apk || exit 1
+adb shell am instrument -w io.github.dezfix.onefeed.test/androidx.test.runner.AndroidJUnitRunner | tee shots/tests.txt
+grep -qE "^OK \(" shots/tests.txt || { echo "Тесты загрузки не прошли"; fail=1; }
+adb logcat -d > shots/full.txt
+exit $fail
+fi
 adb logcat -c
 adb shell am start -W -n io.github.dezfix.onefeed/.MainActivity
 for i in $(seq 60); do

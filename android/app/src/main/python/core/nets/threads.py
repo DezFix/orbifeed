@@ -13,6 +13,7 @@ CONFIG = {
     "publish": "https://www.threads.com/intent/post?text={text}",
     "reply": "",  # отвечаем на странице самого поста
     "capture": "/graphql",
+    "exact": False,
     "marker": "thread_items",
     "prepare_js": "",
     "like_js": """function(key, on) {

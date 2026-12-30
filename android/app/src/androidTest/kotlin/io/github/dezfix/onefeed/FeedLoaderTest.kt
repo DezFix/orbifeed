@@ -1,0 +1,110 @@
+package io.github.dezfix.onefeed
+
+import android.os.Handler
+import android.os.Looper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/** Настоящие настройки X, но страница поддельная и отдаётся с самого эмулятора. */
+@RunWith(AndroidJUnit4::class)
+class FeedLoaderTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val main = Handler(Looper.getMainLooper())
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    private val asked = CopyOnWriteArrayList<String>()
+    private val states = LinkedBlockingQueue<String>()
+    private val bodies = CopyOnWriteArrayList<Caught>()
+    private var loader: FeedLoader? = null
+
+    /** answer(путь, который раз его просят) -> код и тело; null — не отвечать. */
+    private fun serve(answer: (String, Int) -> Pair<Int, String>?) = Thread {
+        while (!server.isClosed) try {
+            val socket = server.accept()
+            Thread {
+                val path = socket.getInputStream().bufferedReader().readLine().orEmpty().split(" ").getOrElse(1) { "" }
+                asked += path
+                val (code, body) = (if (path == "/home") 200 to PAGE else answer(path, asked.count { it == path })) ?: return@Thread
+                val bytes = body.toByteArray()
+                socket.getOutputStream().apply {
+                    write("HTTP/1.1 $code X\r\nContent-Type: ${if (path == "/home") "text/html" else "application/json"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    write(bytes); flush()
+                }
+                socket.close()
+            }.start()
+        } catch (_: java.io.IOException) { return@Thread }
+    }.start()
+
+    private fun load(feed: String, tries: Int = 3): String? {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(context))
+        val all = JSONArray(Python.getInstance().getModule("core.server").callAttr("nets_json").toString())
+        val site = "http://127.0.0.1:${server.localPort}"
+        val config = (0 until all.length()).map { all.getJSONObject(it) }.first { it.getString("id") == "x" }
+            .put("origins", JSONArray(listOf(site))).put("sites", JSONArray(listOf(site)))
+            .put("feeds", JSONObject().put("subs", "$site/home").put("me", "$site/home"))
+        val net = Net(config)
+        val js = context.assets.open("capture.js").bufferedReader().readText()
+        main.post {
+            loader = FeedLoader(net, 6_000, tries, {
+                NetPage(context, net, js, { _, c ->
+                    bodies += c
+                    val real = if ("Latest" in c.url) "subs" else "me"
+                    if (c.status == 200) loader!!.got(real) else if (c.status == 429) loader!!.limited()
+                }, { loader!!.died() })
+            }) { f, s -> states += "$f $s" }
+            loader!!.refresh(feed)
+        }
+        return states.poll(50, TimeUnit.SECONDS)
+    }
+
+    @After fun stop() { server.close(); InstrumentationRegistry.getInstrumentation().runOnMainSync { loader?.close() } }
+
+    @Test fun switchesToSubscriptions() {
+        serve { path, _ -> 200 to if ("Latest" in path) POSTS else "{}" }
+        assertEquals("subs done", load("subs"))
+        assertTrue(bodies.any { "Latest" in it.url && "tweet_results" in it.body })
+    }
+
+    @Test fun repeatsWhenThereIsNoAnswer() {
+        serve { path, n -> if ("Latest" in path && n == 1) null else 200 to POSTS }
+        assertEquals("subs done", load("subs"))
+        assertEquals(2, asked.count { it == "/home" })
+    }
+
+    @Test fun emptyAnswerIsNotAnError() {
+        serve { _, _ -> 200 to "{}" }
+        assertEquals("me done", load("me"))
+    }
+
+    @Test fun limitIsReported() {
+        serve { _, _ -> 429 to "{}" }
+        assertEquals("me limited", load("me"))
+    }
+
+    @Test fun givesUpAfterAllTries() {
+        serve { _, _ -> null }
+        assertEquals("me failed", load("me", tries = 2))
+        assertEquals(2, asked.count { it == "/home" })
+    }
+
+    private companion object {
+        const val POSTS = """{"tweet_results":{}}"""
+        const val PAGE = """<!DOCTYPE html><div role="tablist"><a role="tab" aria-selected="true">1</a><a role="tab" aria-selected="false">2</a></div><script>
+            const tabs = [...document.querySelectorAll('[role=tab]')], ask = (n) => fetch('/graphql/q/' + n).catch(() => {});
+            tabs.forEach((t, i) => t.onclick = () => { tabs.forEach((o) => o.setAttribute('aria-selected', o === t)); ask(i ? 'HomeLatestTimeline' : 'HomeTimeline'); });
+            ask('HomeTimeline');</script>"""
+    }
+}

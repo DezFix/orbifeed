@@ -17,14 +17,17 @@ CONFIG = {
     "reply": "https://x.com/intent/post?in_reply_to={key}",
     # Какие ответы страницы читать
     "capture": "/graphql/[^/]+/(HomeTimeline|HomeLatestTimeline|TweetDetail)",
+    "exact": True,
     "marker": "tweet_results",
     # Обе ленты живут на одной странице, во вкладках
     "prepare_js": """function(feed) {
       const tabs = document.querySelectorAll('[role="tablist"] [role="tab"]');
       const tab = tabs[feed === 'subs' ? 1 : 0];
       if (!tab) return 'wait';
-      if (tab.getAttribute('aria-selected') !== 'true') tab.click();
-      return 'done';
+      if (tab.getAttribute('aria-selected') === 'true') return 'done';
+      // Не чаще раза в 3 секунды: странице нужно время переключиться
+      if (!(Date.now() - window.__tabAt < 3000)) { window.__tabAt = Date.now(); tab.click(); }
+      return 'wait';
     }""",
     "like_js": """function(key, on) {
       const post = [...document.querySelectorAll('article')].find((a) => a.querySelector(`a[href*="/status/${key}"]`));

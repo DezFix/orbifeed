@@ -37,7 +37,9 @@ function troubleHtml() {
   return NET_IDS.map((n) => {
     const name = esc(NETS[n].name);
     if (!state.on[n]) return `<button class="alert" data-do="login" data-net="${n}">Войти в ${name}, чтобы видеть посты</button>`;
-    if (state.trouble[n]) return `<button class="alert" data-do="site" data-net="${n}">${name} не отдаёт ленту. Открыть сайт ${name} здесь</button>`;
+    const why = { failed: `Новые посты из ${name} пока не загрузились. Повторить`, limited: `${name} просит подождать. Повторить`,
+      old: `Для ${name} обновите Android System WebView в Google Play` }[state.trouble[n]];
+    if (why) return `<button class="alert" data-do="refresh">${why}</button>`;
     return "";
   }).join("");
 }
@@ -59,11 +61,14 @@ const screens = {
     rowHtml('data-do="go" data-to="accounts"', "Аккаунты", `Вход в ${NET_IDS.map((n) => esc(NETS[n].name)).join(" и ")}`) +
     Object.entries(SETTINGS).map(([k, s]) => rowHtml(`data-do="go" data-to="section" data-arg="${k}"`, s.title, s.about)).join("") +
     rowHtml('data-do="go" data-to="storage"', "Данные на телефоне", "Кэш и сброс настроек") +
+    rowHtml('data-do="go" data-to="report"', "Диагностика", "Как загружалась лента") +
     rowHtml('data-do="welcome"', "Приветствие", "Показать первые экраны ещё раз") }),
   accounts: () => ({ title: "Аккаунты", html: NET_IDS.map((n) => `<div class="setting"><div><strong>${esc(NETS[n].name)}</strong>
     <small>${state.on[n] ? "Вход выполнен" : "Вход не выполнен"}</small></div>
     <button class="${state.on[n] ? "secondary" : "primary"}" data-do="${state.on[n] ? "logout" : "login"}" data-net="${n}">${state.on[n] ? "Выйти" : "Войти"}</button></div>`).join("") +
     `<p class="note">Вы входите на настоящей странице сети. Куки хранятся только на телефоне, «Выйти» удаляет их и загруженные посты этой сети.</p>` }),
+  report: () => ({ title: "Диагностика", html: `<p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
+    <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div>` }),
   storage: () => ({ title: "Данные на телефоне", html: [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
     ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
     `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") }),
@@ -165,7 +170,7 @@ function refresh(force = false) {
   const nets = active();
   if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 5 * 60e3)) return;
   state.fetched[state.feed] = Date.now();
-  nets.forEach((n) => { state.busy[n] = true; state.trouble[n] = false; });
+  nets.forEach((n) => { state.busy[n] = true; state.trouble[n] = ""; });
   Native.refresh(state.feed, nets.join(","));
   if (onFeed()) render();
 }
@@ -179,8 +184,13 @@ async function loadThread(id, loading, failed = false) {
 
 // Сообщения от оболочки
 const events = {
-  feed: ({ feed }) => loadFeed(feed),
-  status: ({ net, state: s }) => { state.busy[net] = false; state.trouble[net] = s === "timeout"; if (onFeed()) render(); },
+  feed: ({ net, feed }) => { if (feed === state.feed) state.trouble[net] = ""; return loadFeed(feed); },
+  status: ({ net, feed, state: s }) => {
+    state.busy[net] = false;
+    state.trouble[net] = s === "done" || s === "login" ? "" : s;
+    if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
+    if (onFeed()) render();
+  },
   thread: ({ post }) => loadThread(post, false),
   threadDone: ({ post, ok }) => loadThread(post, false, !ok),
   logins: (on) => {
@@ -292,7 +302,7 @@ const actions = {
   original: (d) => Native.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
   answer: (d) => Native.reply(d.id),
   link: (d) => Native.open(d.url),
-  site: (d) => Native.page(d.net, ""),
+  copy: () => { Native.copy(Native.report()); toast("Скопировано"); },
   page: (d) => Native.page(d.net, d.page),
   photo: (d) => openSheet(`<button class="iconbtn viewclose" data-do="close" aria-label="Закрыть">${icon("close")}</button><div class="view"><img src="${esc(d.url)}" alt="${esc(d.alt)}"></div>
     ${d.alt ? `<p>${esc(d.alt)}</p>` : ""}`, true),
