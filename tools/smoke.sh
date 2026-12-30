@@ -55,6 +55,7 @@ tap "Защита на этом сайте"; shot 8-shield
 adb logcat -d > shots/full.txt
 grep -E "onefeed *:|python.std|FATAL|chromium.*ERROR" shots/full.txt | tail -40
 [ -n "$ready" ] || { echo "Экраны не открылись"; fail=1; }
-grep -q "FATAL EXCEPTION" shots/full.txt && { echo "Приложение упало"; fail=1; }
+# Само приложение, а не uiautomator: тот иногда падает на медленном эмуляторе
+grep -q "AndroidRuntime: Process: io.github.dezfix.onefeed" shots/full.txt && { echo "Приложение упало"; fail=1; }
 grep -q "ANR in io.github.dezfix" shots/full.txt && { echo "Приложение зависло"; fail=1; }
 exit $fail
