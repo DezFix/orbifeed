@@ -18,10 +18,12 @@ sleep 4; shot 1-welcome
 tap "Сразу ко входу"; shot 2-accounts
 WAIT=20 tap "X"; shot 3-login-x
 # Окно Google должно открыться отдельно, а «Назад» вернуть на страницу X
-python3 tools/tap.py "Continue with Google" || echo "Кнопка Google не найдена"
-sleep 12; shot 3a-google
+# (кнопка лежит во вложенном окне Google, по тексту её не найти)
+size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1)
+adb shell input tap $((${size%x*} / 2)) $((${size#*x} * 303 / 1000))
+sleep 15; shot 3a-google
 adb shell input keyevent BACK; sleep 3; shot 3b-back-to-x
-tap "Закрыть"
+python3 tools/tap.py "Закрыть" || echo "Окно входа уже закрыто"; sleep 2
 WAIT=20 tap "Threads"; shot 4-login-threads
 tap "Закрыть"
 tap "Войти позже"; shot 5-feed
