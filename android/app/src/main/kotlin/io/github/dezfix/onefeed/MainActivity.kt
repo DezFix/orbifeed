@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private var panel: Panel? = null
     private var waiting: Pair<String, String>? = null
     private lateinit var updater: Updater
+    private lateinit var lock: Lock
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -63,9 +64,10 @@ class MainActivity : Activity() {
             WindowInsetsCompat.CONSUMED
         }
         look()
+        lock = Lock(this, root)
         blocker = Blocker(applicationContext)
         updater = Updater(applicationContext, PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0)),
-            confirm = { startActivity(it) }) { s, version, percent -> tell("update", JSONObject().put("state", s).put("version", version).put("percent", percent)) }
+            confirm = { startActivity(it) }) { s, version, percent -> tell("update", JSONObject().put("state", s).put("version", version).put("percent", percent).put("notes", JSONArray(updater.notes))) }
         captureJs = assets.open("capture.js").bufferedReader().readText()
         ui = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -120,7 +122,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun postPage(net: Net): NetPage = postPages.getOrPut(net.id) { makePage(net) { postPages.remove(net.id) } }
+    /** Посты открываются в одном скрытом окне, списки (люди, поиск) в другом: вернувшись к списку, его можно листать дальше. */
+    private fun postPage(net: Net, what: String): NetPage = (net.id + if (what.substringAfter(":").firstOrNull()?.isDigit() == true) ":post" else ":list").let { key ->
+        postPages.getOrPut(key) { makePage(net) { postPages.remove(key) } }
+    }
 
     private fun caught(from: NetPage, c: Caught) {
         val feed = from.feed
@@ -159,13 +164,20 @@ class MainActivity : Activity() {
     }
 
     private fun load(net: Net, what: String, url: String, attempt: Int, done: (Boolean) -> Unit) {
-        val p = postPage(net)
+        val p = postPage(net, what)
         p.post = what
         p.got = false
         val job = p.start(url)
         // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
         p.after(job, 4_000) { p.web.evaluateJavascript(SCROLL, null) }
         p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1) done(p.got) else load(net, what, url, 1, done) }
+    }
+
+    /** Сеть догружает посты, только когда страницу листают. У самого конца сдвигаемся вверх и обратно, иначе она не заметит. */
+    private fun scroll(p: NetPage, left: Int, done: () -> Unit) {
+        if (left == 0) return done()
+        p.web.evaluateJavascript(SCROLL, null)
+        root.postDelayed({ scroll(p, left - 1, done) }, 1_800)
     }
 
     private fun address(net: Net, rest: String) = when {
@@ -231,6 +243,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (lock.closed) { moveTaskToBack(true); return }
         panel?.let { return it.back() }
         ui.evaluateJavascript("window.onBack ? window.onBack() : false") { if (it != "true") moveTaskToBack(true) }
     }
@@ -238,9 +251,12 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
+        if (request == Lock.ASK) lock.answer(result == RESULT_OK)
         if (request == Panel.PICK_FILE) panel?.filePicked(result, data)
     }
 
+    override fun onStart() { super.onStart(); lock.shown() }
+    override fun onStop() { super.onStop(); lock.hidden() }
     override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.web.onPause() } }
     override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
     override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; actors.values.forEach { it.close() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
@@ -253,11 +269,20 @@ class MainActivity : Activity() {
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
             prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme") == "dark", p.optBoolean("updates", true))
+            lock.enabled = p.optBoolean("lock")
             look()
         }
         @JavascriptInterface fun refresh(feed: String, ids: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it) } }
         @JavascriptInterface fun more(feed: String, ids: String) = main {
-            (ids.split(",").mapNotNull { loaders[it]?.page }.filter { it.feed == feed } + postPages.values.filter { it.post == feed }).forEach { it.web.evaluateJavascript(SCROLL, null) }
+            ids.split(",").forEach { id ->
+                val done = { tell("moreDone", JSONObject().put("what", feed).put("net", id)) }
+                val net = nets[id]
+                val page = if (":" in feed) postPages.values.firstOrNull { it.post == feed } else loaders[id]?.page?.takeIf { it.feed == feed }
+                val url = if (net != null && ":" in feed) address(net, feed.substringAfter(":")) else null
+                if (page != null) scroll(page, SCROLLS, done)
+                else if (net != null && url != null) load(net, feed, url, 1) { done() } // страницу уже занял другой человек
+                else done()
+            }
         }
         /** url нужен только посту, которого ещё нет в хранилище: он открыт по ссылке. */
         @JavascriptInterface fun visit(what: String, url: String) = main {
@@ -302,11 +327,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun login(id: String) = main { nets[id]?.let { show(it, it.login, login = true) } }
         @JavascriptInterface fun logout(id: String) = main {
             loaders.remove(id)?.close()
-            postPages.remove(id)?.destroy()
+            postPages.keys.filter { it.startsWith("$id:") }.forEach { postPages.remove(it)?.destroy() }
             actors.remove(id)?.close()
             nets[id]?.logout()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
         }
+        @JavascriptInterface fun canLock(): Boolean = lock.possible()
         @JavascriptInterface fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
         @JavascriptInterface fun checkUpdate() = main { updater.check() }
         @JavascriptInterface fun installUpdate() = main { updater.install() }
@@ -346,7 +372,8 @@ class MainActivity : Activity() {
     private companion object {
         const val TAG = "onefeed"
         const val SAVE = 8
-        const val SCROLL = "window.scrollTo(0, document.documentElement.scrollHeight)"
+        const val SCROLL = "window.scrollBy(0, -900); setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 150)"
+        const val SCROLLS = 3
         val MEDIA = listOf(".cdninstagram.com", ".fbcdn.net")
     }
 }

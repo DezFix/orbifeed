@@ -38,13 +38,13 @@ function personScreen(id) {
   const net = id.split(":")[0], user = id.split("@")[1], name = NETS[net].name;
   const seen = [...state.posts.values()].find((p) => personId(p).toLowerCase() === id.toLowerCase());
   const p = known.person || { net, user, name: seen?.name || user, avatar: seen?.avatar || "", about: "", followers: null };
-  const busy = visiting.has(id), hidden = prefs.mutedUsers.includes(id.toLowerCase());
+  const busy = visiting.has(id), page = paging.get(id), hidden = prefs.mutedUsers.includes(id.toLowerCase());
   const facts = [p.followers != null && `${short(p.followers)} читают`, p.follows != null && `${short(p.follows)} в подписках`, p.follows_you && "Читает вас"].filter(Boolean);
-  return { title: "Профиль", html: `<div class="person ${net}"><div class="phead">${avatarHtml(p)}<div><h2>${esc(p.name)}</h2><small>@${esc(p.user)} в ${esc(name)}</small></div></div>
+  return { title: "Профиль", html: `${p.banner ? `<img class="banner" src="${esc(p.banner)}" alt="">` : ""}<div class="person ${net}"><div class="phead">${avatarHtml(p)}<div><h2>${esc(p.name)}</h2><small>@${esc(p.user)} в ${esc(name)}</small></div></div>
       ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<p class="meta">${facts.join(", ")}</p>` : ""}${p.closed ? `<p class="meta">Закрытый аккаунт</p>` : ""}
       <div class="pbuttons"><button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button>
         <button class="secondary" data-do="mute" data-id="${esc(id)}">${hidden ? "Вернуть в ленту" : "Скрыть из ленты"}</button></div></div>
-    ${known.posts.map((x) => postHtml(x)).join("")}<p class="empty">${busy ? "Загружаем посты" : known.failed ? `${esc(name)} не показал эту страницу. <button class="inline" data-do="retry">Повторить</button>` : known.posts.length ? "" : "Постов пока нет."}</p>` };
+    ${known.posts.map((x) => postHtml(x)).join("")}<p class="empty">${busy ? "Загружаем посты" : known.failed && !known.posts.length ? `${esc(name)} не показал эту страницу. <button class="inline" data-do="retry">Повторить</button>` : page?.busy ? "Загружаем ещё" : !known.posts.length ? "Постов пока нет." : page?.end ? `Больше постов ${esc(name)} не показал. <button class="inline" data-do="moreAgain">Проверить ещё раз</button>` : ""}</p>` };
 }
 
 // ---------- Поиск ----------
@@ -77,7 +77,7 @@ function runSearch(text = $("#q").value.trim()) {
   if (!text) return;
   if (!active().length) return toast("Сначала войдите в аккаунт");
   Object.assign(search, { text, people: [], posts: [] });
-  searchKeys().forEach((k) => visit(k));
+  searchKeys().forEach((k) => { paging.delete(k); visit(k); });
   loadFound();
 }
 document.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.id === "find") { $("#q").blur(); runSearch(); } });
@@ -88,13 +88,13 @@ function noticesScreen() {
   const list = state.notices.filter((n) => state.on[n.net]);
   const busy = NET_IDS.some((n) => visiting.has(`${n}:!`));
   const rest = NET_IDS.map((n) => (!state.on[n] ? rowHtml(`data-do="login" data-net="${n}"`, `Войти в ${esc(NETS[n].name)}`, "Нужен вход в аккаунт")
-    : NETS[n].own_notices ? "" : rowHtml(`data-do="page" data-net="${n}" data-page="notices"`, `Уведомления ${esc(NETS[n].name)}`, "Пока на странице самой сети, внутри приложения"))).join("");
+    : NETS[n].own_notices && (visiting.has(`${n}:!`) || list.some((x) => x.net === n)) ? "" : rowHtml(`data-do="page" data-net="${n}" data-page="notices"`, `Уведомления ${esc(NETS[n].name)}`, "Открыть на странице сети"))).join("");
   return { title: "Уведомления", html: rest + list.map((n) => {
-    if (n.kind === "reply" && n.post) return postHtml(state.posts.get(n.post.id) || n.post);
+    if (n.kind === "reply" && n.post?.text) return postHtml(state.posts.get(n.post.id) || n.post);
     const [ic, words] = NOTICE[n.kind] || NOTICE.other;
     const to = n.post ? `data-do="open" data-id="${esc(n.post.id)}"` : n.people[0] ? `data-do="person" data-id="${esc(n.people[0].id)}"` : "disabled";
     return `<button class="notice ${n.net}" ${to}><span class="nicon">${icon(ic)}</span><span><span class="faces">${n.people.slice(0, 5).map((p) => avatarHtml(p)).join("")}</span>
-      <strong>${esc(n.text || words)}</strong><small>${ago(n.ts)}</small>${n.post ? `<small class="cut">${esc(n.post.text)}</small>` : ""}</span></button>`;
+      <strong>${esc(n.text || words)}</strong><small>${ago(n.ts)}</small>${n.post?.text || n.detail ? `<small class="cut">${esc(n.post?.text || n.detail)}</small>` : ""}</span></button>`;
   }).join("") + `<p class="empty">${busy ? "Загружаем уведомления" : list.length ? "" : "Новых уведомлений нет."}</p>` };
 }
 async function loadNotices() {
@@ -151,10 +151,12 @@ const peopleActions = {
     if (current()?.name === "person" && current().arg === d.id) return;
     if (!$("#sheet").hidden) closeSheet();
     state.person = null;
+    paging.delete(d.id);
     visit(d.id);
     go("person", d.id);
     loadPerson(d.id);
   },
+  moreAgain: () => { paging.delete(current().arg); maybeMore(true); render(); },
   retry: () => { const id = current().arg; visit(id); render(); },
   follow: (d) => {
     const p = state.person.person, on = !p.following;

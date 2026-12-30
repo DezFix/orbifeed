@@ -8,13 +8,14 @@ import threading
 
 from flask import Flask, abort, jsonify, make_response, redirect, render_template, request, send_file
 
+from . import media
 from .langs import Langs
 from .nets import NETS
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 CSP = ("default-src 'none'; script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; "
-       "media-src https: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+       "media-src 'self' https: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 # На Android нет системного списка типов файлов
 mimetypes.add_type("application/wasm", ".wasm")
@@ -26,7 +27,7 @@ langs = None
 
 
 def public_nets():
-    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "short_codes", "own_notices")} for n, m in NETS.items()}
+    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "short_codes", "own_notices", "media_hosts")} for n, m in NETS.items()}
 
 
 def nets_json():
@@ -72,6 +73,10 @@ def create_app(key):
     @app.get("/api/person/<person_id>")
     def person(person_id):
         return jsonify(store.person(person_id))
+
+    @app.get("/media")
+    def video():
+        return media.stream(request.args.get("u", ""), request.headers.get("Range"))
 
     @app.get("/api/found")
     def found():

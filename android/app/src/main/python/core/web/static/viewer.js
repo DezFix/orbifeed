@@ -2,6 +2,8 @@
 const MEDIA = new Map(); // id поста или цитаты -> { media, name }
 const played = new Map(); // адрес видео -> секунда, на которой остановились
 const sized = (url, size) => (url.startsWith("https://pbs.twimg.com/media/") ? `${url.split("?")[0]}?name=${size}` : url);
+const VIA_CORE = NET_IDS.flatMap((n) => NETS[n].media_hosts);
+const videoUrl = (url) => (VIA_CORE.some((h) => new URL(url).hostname.endsWith(h)) ? `/media?u=${encodeURIComponent(url)}` : url);
 const clock = (s) => `${Math.floor((s || 0) / 60)}:${String(Math.floor((s || 0) % 60)).padStart(2, "0")}`;
 const view = { open: false, items: [], i: 0, s: 1, x: 0, y: 0, speed: 1, wide: false, points: new Map(), start: null, tap: 0 };
 const slideEl = () => $("#viewer").querySelectorAll(".slide")[view.i];
@@ -16,7 +18,7 @@ function openViewer(key, i) {
   const v = $("#viewer");
   v.innerHTML = `<div class="track">${view.items.map((m) => `<div class="slide">${m.type === "photo"
     ? `<img src="${esc(sized(m.url, "large"))}" alt="${esc(m.alt)}" draggable="false">`
-    : `<video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="none" playsinline ${m.type === "gif" ? "loop muted" : ""}></video>`}</div>`).join("")}</div>
+    : `<video src="${esc(videoUrl(m.url))}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="none" playsinline ${m.type === "gif" ? "loop muted" : ""}></video>`}</div>`).join("")}</div>
     <div class="vtop vui"><button class="iconbtn" data-do="closeViewer" aria-label="Закрыть">${icon("close")}</button><span id="vcount" role="status"></span>
       <button class="iconbtn" data-do="saveMedia" aria-label="Сохранить на телефон">${icon("down")}</button></div>
     <div class="vbottom vui"><p id="valt"></p><div id="vbar" hidden><button class="iconbtn" data-do="playPause" id="vplay" aria-label="Пауза">${icon("pause")}</button>
@@ -26,6 +28,7 @@ function openViewer(key, i) {
   v.classList.remove("bare");
   setInert(true);
   v.querySelectorAll("video").forEach((el) => {
+    el.addEventListener("error", () => { if (view.open && el === videoEl()) $("#valt").textContent = "Видео не загрузилось. Ссылки на видео со временем устаревают: обновите ленту и откройте пост снова."; });
     el.addEventListener("timeupdate", drawClock);
     for (const e of ["play", "pause", "loadedmetadata"]) el.addEventListener(e, drawClock);
   });

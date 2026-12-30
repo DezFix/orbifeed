@@ -35,7 +35,7 @@ class Store:
 
     def _put(self, post):
         self.db.execute("INSERT OR REPLACE INTO posts VALUES(?,?,?,?,?)",
-                        (post["id"], post["net"], post["ts"], json.dumps(post, ensure_ascii=False), time.time()))
+                        (post["id"], post["net"], post.get("at") or post["ts"], json.dumps(post, ensure_ascii=False), time.time()))
 
     def add_feed(self, feed, posts):
         with self.lock, self.db:
@@ -73,14 +73,21 @@ class Store:
                 self.db.execute("INSERT OR REPLACE INTO people VALUES(?,?,?)", (person_id.lower(), json.dumps(p, ensure_ascii=False), time.time()))
             for p in own:
                 self._put(p)
-                self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,0)", (person_id.lower(), p["id"]))
+                self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,?)", (person_id.lower(), p["id"], p["at"] or p["ts"]))
         return len(same) + len(own)
 
     def person(self, person_id):
         key = person_id.lower()
         with self.lock:
             row = self.db.execute("SELECT data FROM people WHERE id = ?", (key,)).fetchone()
-        posts = self._posts("SELECT p.data FROM comments c JOIN posts p USING(id) WHERE c.parent = ? ORDER BY p.ts DESC LIMIT 300", (key,))
+        # Посты с его страницы и те, что раньше встретились в ленте: они видны сразу, ещё до загрузки
+        net, user = key.split(":@", 1)
+        posts = self._posts("""SELECT p.data FROM posts p LEFT JOIN comments c ON c.id = p.id AND c.parent = ?
+            WHERE c.id IS NOT NULL OR (p.net = ? AND lower(json_extract(p.data, '$.user')) = ?)
+            ORDER BY COALESCE(c.pos, json_extract(p.data, '$.ts')) DESC LIMIT 1000""", (key, net, user))
+        for p in posts:
+            if p["user"].lower() == user:
+                p["by"] = ""  # его собственный пост, кто-то другой лишь поделился им
         return {"person": json.loads(row[0]) if row else None, "posts": posts}
 
     def add_found(self, query, people, posts):
@@ -118,7 +125,7 @@ class Store:
     def add_notices(self, notices):
         with self.lock, self.db:
             for n in notices:
-                if n["post"]:
+                if n["post"] and (n["post"]["text"] or n["post"]["media"]):  # Threads присылает в уведомлении пост без текста
                     self._put(n["post"])
                 self.db.execute("INSERT OR REPLACE INTO notices VALUES(?,?,?)", (n["id"], n["ts"], json.dumps(n, ensure_ascii=False)))
             self.db.execute("DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY ts DESC LIMIT 300)")

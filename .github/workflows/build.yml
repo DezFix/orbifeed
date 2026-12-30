@@ -2,7 +2,7 @@ name: Сборка
 on:
   push:
     branches: [main]
-    paths: ["android/**", "tests/**", "tools/**", ".github/workflows/build.yml"]
+    paths: ["android/**", "tests/**", "tools/**", "CHANGELOG.md", ".github/workflows/build.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,10 +43,10 @@ jobs:
           fi
           gradle --no-daemon assembleRelease assembleReleaseAndroidTest
           rm -f "$RUNNER_TEMP/key.p12"
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/one-feed.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/app.apk"
           cp app/build/outputs/apk/androidTest/release/*.apk "$GITHUB_WORKSPACE/tests.apk"
       - uses: actions/upload-artifact@v4
-        with: { name: one-feed-apk, path: one-feed.apk, retention-days: 7, compression-level: 0 }
+        with: { name: app-apk, path: app.apk, retention-days: 7, compression-level: 0 }
       - uses: actions/upload-artifact@v4
         with: { name: tests-apk, path: tests.apk, retention-days: 1, compression-level: 0 }
 
@@ -83,30 +83,40 @@ jobs:
         if: always()
         with: { name: "check-${{ matrix.part }}", path: shots, retention-days: 7, if-no-files-found: ignore }
 
-  # Прошедшая все проверки версия уходит в открытый репозиторий, оттуда её берёт само приложение
+  # Прошедшая все проверки версия становится выпуском, оттуда её берёт само приложение
   publish:
     needs: emulator
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      CODE: ${{ github.run_number }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: one-feed-apk }
-      - name: Публикация версии
+        with: { name: app-apk }
+      - name: Выпуск
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/release.py app.apk "$CODE" out
+          gh release create "v0.1.$CODE" out/* --target "$GITHUB_SHA" --title "Orbifeed 0.1.$CODE" --notes-file notes.md
+      # Версии до 0.1.15 ищут обновления в старом репозитории. Уберём шаг, когда он станет не нужен.
+      - name: Переход со старого адреса
         env:
           RELEASES_KEY: ${{ secrets.RELEASES_KEY }}
-          CODE: ${{ github.run_number }}
         run: |
-          mkdir out && mv one-feed.apk "out/one-feed-$CODE.apk" && cd out
-          printf '{"code":%s,"name":"0.1.%s","file":"one-feed-%s.apk","size":%s,"sha256":"%s"}\n' "$CODE" "$CODE" "$CODE" \
-            "$(stat -c %s "one-feed-$CODE.apk")" "$(sha256sum "one-feed-$CODE.apk" | cut -d' ' -f1)" | tee version.json
-          printf '# Общая лента\n\nГотовые версии приложения для Android. [Скачать 0.1.%s](https://raw.githubusercontent.com/DezFix/one-feed-releases/main/one-feed-%s.apk)\n' "$CODE" "$CODE" > README.md
+          mkdir old && mv "out/orbifeed-$CODE.apk" "old/one-feed-$CODE.apk"
+          sed "s/orbifeed-$CODE/one-feed-$CODE/" out/version.json > old/version.json
+          printf 'Приложение переехало: https://github.com/DezFix/orbifeed\n' > old/README.md
+          cd old
           umask 077
           echo "$RELEASES_KEY" > "$RUNNER_TEMP/key"
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/hosts"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
           git init -q -b main && git add -A
-          git -c user.name=one-feed -c user.email=actions@users.noreply.github.com commit -q -m "Версия 0.1.$CODE"
-          # Храним только последнюю версию, иначе репозиторий будет расти на 40 МБ с каждой сборкой
+          git -c user.name=orbifeed -c user.email=actions@users.noreply.github.com commit -q -m "Версия 0.1.$CODE"
           git push -q --force git@github.com:DezFix/one-feed-releases.git main
           rm -f "$RUNNER_TEMP/key"

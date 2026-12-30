@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -33,6 +34,9 @@ class Updater(private val context: Context, private val current: Long, private v
     private val apk = File(context.cacheDir, "update.apk")
     private var release: Release? = null
     private var checkedAt = 0L
+    /** Что нового в найденной версии: JSON-список строк. */
+    @Volatile var notes = "[]"
+        private set
     @Volatile private var closed = false
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = installed(i)
@@ -47,8 +51,8 @@ class Updater(private val context: Context, private val current: Long, private v
         main.post { if (!closed) tell(state, version, percent) }
     }
 
-    /** Повторный запуск приложения из фона: не чаще раза в 6 часов. */
-    fun checkIfOld() { if (System.currentTimeMillis() - checkedAt > 6 * 3600_000L) check() }
+    /** Повторный запуск приложения из фона: не чаще раза в полчаса. */
+    fun checkIfOld() { if (System.currentTimeMillis() - checkedAt > 30 * 60_000L) check() }
 
     fun check() {
         checkedAt = System.currentTimeMillis()
@@ -60,6 +64,7 @@ class Updater(private val context: Context, private val current: Long, private v
                 require(FILE.matches(r.file) && r.size in 1..MAX)
                 if (r.code <= current) { release = null; apk.delete(); return@execute say("latest") }
                 release = r
+                notes = (j.optJSONArray("notes") ?: JSONArray()).toString()
                 val metered = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
                 if (sum(apk) == r.sha) say("ready") else if (metered) say("found") else if (download(r)) say("ready")
             } catch (_: Exception) {
@@ -83,7 +88,7 @@ class Updater(private val context: Context, private val current: Long, private v
         connectTimeout = 15_000
         readTimeout = 30_000
         useCaches = false
-        setRequestProperty("User-Agent", "one-feed") // обычная подпись Android выдаёт модель телефона
+        setRequestProperty("User-Agent", "orbifeed") // обычная подпись Android выдаёт модель телефона
         if (responseCode != 200) throw java.io.IOException("код $responseCode")
     }
 
@@ -159,9 +164,9 @@ class Updater(private val context: Context, private val current: Long, private v
     }
 
     companion object {
-        private const val BASE = "https://raw.githubusercontent.com/DezFix/one-feed-releases/main/"
+        private const val BASE = "https://github.com/DezFix/orbifeed/releases/latest/download/"
         private const val ACTION = "io.github.dezfix.onefeed.INSTALLED"
         private const val MAX = 300L * 1024 * 1024
-        private val FILE = Regex("one-feed-\\d+\\.apk")
+        private val FILE = Regex("[a-z-]+-\\d+\\.apk")
     }
 }

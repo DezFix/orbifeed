@@ -35,6 +35,7 @@ CONFIG = {
       if (!(Date.now() - window.__tabAt < 3000)) { window.__tabAt = Date.now(); tab.click(); }
       return 'wait';
     }""",
+    "media_hosts": [],
     "own_notices": True,
     # Нажатия на настоящей странице сети. done — получилось, wait — страница ещё не готова.
     # window.__clicked запоминает нажатие, чтобы ничего не нажать и не отправить дважды.
@@ -123,7 +124,7 @@ def notices(text):
 def convert_notice(n):
     if n.get("tweet_results"):  # ответы и упоминания приходят обычными постами
         post = convert(dig(n, "tweet_results", "result"))
-        return post and {"id": f"x:!{post['key']}", "net": "x", "kind": "reply", "text": "", "ts": post["ts"], "people": [], "post": post}
+        return post and {"id": f"x:!{post['key']}", "net": "x", "kind": "reply", "text": "", "detail": "", "ts": post["ts"], "people": [], "post": post}
     if "notification_icon" not in n:
         return None
     kind = {"heart_icon": "like", "retweet_icon": "repost", "person_icon": "follow"}.get(n["notification_icon"], "other")
@@ -135,8 +136,17 @@ def convert_notice(n):
             who.append({"id": f"x:@{user}", "name": html.unescape(dig(person, "core", "name") or dig(person, "legacy", "name") or user),
                         "avatar": web_url(dig(person, "avatar", "image_url") or dig(person, "legacy", "profile_image_url_https"))})
     posts = safely(dig(n, "template", "target_objects") or [], lambda t: convert(dig(t, "tweet_results", "result")))
-    return {"id": f"x:!{n['id']}", "net": "x", "kind": kind, "text": html.unescape(dig(n, "rich_message", "text") or ""),
+    return {"id": f"x:!{n['id']}", "net": "x", "kind": kind, "text": html.unescape(dig(n, "rich_message", "text") or ""), "detail": "",
             "ts": int(n["timestamp_ms"]) // 1000, "people": who, "post": posts[0] if posts else None}
+
+
+def language(code):
+    """und — X не определил язык, тогда его определит телефон. zxx и q* — в посте нет слов."""
+    return "" if code == "und" else "none" if code == "zxx" or code.startswith("q") else code[:2]
+
+
+def moment(old):
+    return int(datetime.strptime(old["created_at"], "%a %b %d %H:%M:%S %z %Y").timestamp())
 
 
 def convert(tweet, nested=False):
@@ -155,6 +165,7 @@ def convert(tweet, nested=False):
         post = convert(original, nested=True)
         if post:
             post["by"] = name
+            post["at"] = moment(old)  # в ленте репост стоит там, где его сделали, а не по дате оригинала
         return post
 
     key = tweet.get("rest_id") or old["id_str"]
@@ -176,8 +187,8 @@ def convert(tweet, nested=False):
     return new_post(
         "x", key, url=f"https://x.com/{user or 'i'}/status/{key}", name=html.unescape(name), user=user,
         avatar=web_url(dig(person, "avatar", "image_url") or dig(person, "legacy", "profile_image_url_https")),
-        ts=int(datetime.strptime(old["created_at"], "%a %b %d %H:%M:%S %z %Y").timestamp()),
-        text=html.unescape(body).strip(), lang=(old.get("lang") or "")[:2] if old.get("lang") not in ("und", "zxx", "qme", "qst", "qht", "qam", "qct") else "none", likes=old.get("favorite_count") or 0,
+        ts=moment(old),
+        text=html.unescape(body).strip(), lang=language(old.get("lang") or ""), likes=old.get("favorite_count") or 0,
         reposts=(old.get("retweet_count") or 0) + (old.get("quote_count") or 0), replies=old.get("reply_count") or 0,
         liked=bool(old.get("favorited")), reposted=bool(old.get("retweeted")), media=media, link=link, poll=poll,
         quote=as_quote(quoted) if quoted else None, is_reply=bool(old.get("in_reply_to_status_id_str")),

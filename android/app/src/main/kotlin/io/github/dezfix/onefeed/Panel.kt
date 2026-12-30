@@ -3,10 +3,14 @@ package io.github.dezfix.onefeed
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Message
 import android.view.Gravity
 import android.view.View
@@ -21,7 +25,9 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
+import android.widget.Toast
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -55,6 +61,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
             addView(barButton("✕", "Закрыть") { close() })
             addView(title, LinearLayout.LayoutParams(0, -2, 1f))
             if (net == null) addView(shield)
+            addView(barButton("⋮", "Меню страницы") { showMenu(it) })
         }, LinearLayout.LayoutParams(-1, -2))
         addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
     }
@@ -148,14 +155,38 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
 
     private fun secure(url: String) = if (prefs().https && url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
 
-    private fun barButton(text: String, label: String, action: () -> Unit) = Button(activity, null, android.R.attr.borderlessButtonStyle).apply {
+    private fun barButton(text: String, label: String, action: (View) -> Unit) = Button(activity, null, android.R.attr.borderlessButtonStyle).apply {
         this.text = text
         contentDescription = label
         setTextColor(Color.WHITE)
         textSize = 17f
         minWidth = 0
         minimumWidth = (52 * resources.displayMetrics.density).toInt()
-        setOnClickListener { action() }
+        setOnClickListener { action(it) }
+    }
+
+    /** Ссылку на открытую страницу можно отдать другому приложению. */
+    private fun showMenu(anchor: View) {
+        val url = web.url?.takeIf { it.startsWith("http") } ?: return
+        val items = listOf<Pair<String, () -> Unit>>(
+            "Открыть в другом браузере" to {
+                start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            },
+            "Поделиться ссылкой" to { start(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null)) },
+            "Скопировать ссылку" to {
+                (activity.getSystemService(Activity.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Ссылка", url))
+                if (Build.VERSION.SDK_INT < 33) Toast.makeText(activity, "Ссылка скопирована", Toast.LENGTH_SHORT).show() // дальше сообщает сам Android
+            },
+            "Обновить страницу" to { web.reload() },
+        )
+        PopupMenu(activity, anchor).apply {
+            items.forEachIndexed { i, item -> menu.add(0, i, i, item.first) }
+            setOnMenuItemClickListener { items[it.itemId].second(); true }
+        }.show()
+    }
+
+    private fun start(intent: Intent) {
+        try { activity.startActivity(intent) } catch (_: ActivityNotFoundException) { Toast.makeText(activity, "На телефоне нет подходящего приложения", Toast.LENGTH_SHORT).show() }
     }
 
     private fun showBlocked() {

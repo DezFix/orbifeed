@@ -15,7 +15,7 @@ SIZE = ["base-memory", "tiny", "base"]
 
 
 def fetch(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "one-feed"}), timeout=30)
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "orbifeed"}), timeout=30)
 
 
 def best(models):

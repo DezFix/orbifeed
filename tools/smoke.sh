@@ -5,7 +5,7 @@ mkdir -p shots
 fail=0
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 tap() { python3 tools/tap.py "$@" || fail=1; sleep "${WAIT:-2}"; }
-adb install -r one-feed.apk || exit 1
+adb install -r app.apk || exit 1
 # Окна о зависании самого эмулятора не должны закрывать экран
 adb shell settings put global hide_error_dialogs 1
 sleep 10
@@ -49,6 +49,8 @@ adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 tap "Настройки"; shot 6-settings
 tap "Браузер"
 WAIT=15 tap "Списки блокировки"; shot 7-browser
+tap "Меню страницы"; shot 7a-browser-menu
+adb shell input keyevent BACK; sleep 1
 tap "Защита на этом сайте"; shot 8-shield
 adb logcat -d > shots/full.txt
 grep -E "onefeed *:|python.std|FATAL|chromium.*ERROR" shots/full.txt | tail -40

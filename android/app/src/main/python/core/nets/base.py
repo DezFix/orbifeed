@@ -75,7 +75,7 @@ def host(url):
 
 
 def new_post(net, key, **fields):
-    post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0,
+    post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0, "at": 0,
             "text": "", "likes": 0, "reposts": 0, "replies": 0, "liked": False, "reposted": False, "by": "",
             "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "conv": ""}
     post.update(fields)

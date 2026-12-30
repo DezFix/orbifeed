@@ -101,3 +101,27 @@ def test_language_name_is_checked(tmp_path):
     box = langs.Langs(str(tmp_path / "langs"))
     box.get("../a-b")
     assert box.state() == {"ready": {}, "busy": {}, "errors": {}}
+
+
+def test_person_page_keeps_reposts_in_place_and_shows_known_posts(store):
+    server.ingest("x", "HomeLatestTimeline", "", "", "", x_body(tweet("5", user="anna", when="Wed Dec 30 07:00:00 +0000 2026")))
+    assert [p["id"] for p in store.person("x:@anna")["posts"]] == ["x:5"]  # виден до загрузки страницы
+    old = tweet("1", user="other", when="Tue Jan 05 10:00:00 +0000 2021")
+    repost = tweet("8", user="anna", name="Анна", when="Wed Dec 30 09:00:00 +0000 2026", legacy={"retweeted_status_result": {"result": old}})
+    server.ingest("x", "UserTweets", "", "", "x:@Anna", x_body(tweet("9", user="anna", when="Wed Dec 30 10:00:00 +0000 2026"), repost, tweet("7", user="anna", when="Wed Dec 30 08:00:00 +0000 2026")))
+    posts = store.person("x:@anna")["posts"]
+    assert [p["id"] for p in posts] == ["x:9", "x:1", "x:7", "x:5"]
+    assert posts[1]["by"] == "Анна"
+
+
+def test_threads_notices(store):
+    media = {"pk": "77", "code": "CX", "user": {"username": "me.demo"}, "text_post_app_info": {"direct_reply_count": 2}, "taken_at": 1798624000, "like_count": 3, "has_liked": False}
+    row = lambda i, name, **more: {"node": {"__typename": "XTHNotificationFeedRow", "edge_id": i, "timestamp": 1798624800, "icon": None, "notif_name": name, "title": {"text": "olga.demo"},
+        "body": {"text": "нравится ваш пост"}, "subtitle": {"text": "Козы"}, "sender_users": {"edges": [{"node": {"username": "olga.demo", "id": "1"}}]}, "ufi_media": None, **more}}
+    server.ingest("t", "", "/following", "subs", "", t_body(thread("77", "Мой пост")))
+    body = json.dumps({"data": {"notifications": {"edges": [{"node": {"__typename": "XTHNotifFeedBucketHeader"}}, row("1", "post_like", ufi_media=media), row("2", "new_follower"), row("3", "")]}}})
+    assert server.ingest("t", "", "", "", "t:!", body) == 3
+    found = {n["id"]: n for n in store.notices()}
+    assert (found["t:!1"]["kind"], found["t:!1"]["text"], found["t:!1"]["post"]["id"]) == ("like", "olga.demo нравится ваш пост", "t:77")
+    assert (found["t:!2"]["kind"], found["t:!2"]["people"][0]["id"], found["t:!3"]["kind"]) == ("follow", "t:@olga.demo", "other")
+    assert store.post("t:77")["text"] == "Мой пост"  # пустой пост из уведомления не затёр настоящий

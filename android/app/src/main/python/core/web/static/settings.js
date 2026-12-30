@@ -22,7 +22,8 @@ const SETTINGS = {
     ["autoplay", "Запускать видео без звука, когда оно на экране", false],
     ["gifs", "Запускать гифки сразу", true],
   ] },
-  privacy: { title: "Приватность", about: "Скрытие экрана", items: [
+  privacy: { title: "Приватность", about: "Вход по отпечатку, скрытие экрана", items: [
+    ["lock", "Открывать по отпечатку или PIN телефона", false, "При запуске и если вы вернулись больше чем через минуту."],
     ["hideApp", "Скрывать экран в списке приложений", false, "Заодно запрещает снимки экрана в приложении."],
   ] },
   browser: { title: "Браузер", about: "Реклама, трекеры, куки сайтов", items: [
@@ -31,8 +32,7 @@ const SETTINGS = {
     ["https", "Только защищённые сайты", true],
     ["forget", "Забывать сайты после закрытия", true],
   ] },
-  translate: { title: "Перевод", about: "Язык и автоматический перевод", items: [
-    ["lang", "Переводить на", "ru", "Перевод работает на телефоне. Каждый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.", "langs"],
+  translate: { title: "Перевод", about: "На язык вашего телефона", items: [
     ["autoTranslate", "Переводить сразу", false, "Только с языков, которые уже скачаны."],
   ] },
   updates: { title: "Обновления", about: "Новые версии с GitHub", items: [
@@ -46,9 +46,6 @@ const SETTINGS = {
   ] },
 };
 const DEFAULTS = { welcomed: false, mutedUsers: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
-// Язык телефона, если на него умеем переводить
-const LANGS = { ru: "Русский", uk: "Українська", be: "Беларуская", en: "English", de: "Deutsch", es: "Español", fr: "Français", it: "Italiano", pl: "Polski", pt: "Português", tr: "Türkçe", bg: "Български", cs: "Čeština", ja: "日本語", ko: "한국어", zh: "中文", ar: "العربية" };
-if (LANGS[navigator.language.slice(0, 2)]) DEFAULTS.lang = navigator.language.slice(0, 2);
 let prefs = { ...DEFAULTS, ...window.BOOT.prefs };
 let prefsTimer;
 function setPref(key, value) {

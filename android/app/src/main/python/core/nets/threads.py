@@ -19,9 +19,10 @@ CONFIG = {
     "short_codes": True,  # в адресе поста не номер, а его короткая запись
     "capture": "/graphql",
     "exact": False,
-    "marker": ["thread_items", "follower_count"],
+    "marker": ["thread_items", "follower_count", "sender_users"],
     "prepare_js": "",
-    "own_notices": False,
+    "media_hosts": [".cdninstagram.com", ".fbcdn.net"],  # видео отсюда играет только через ядро (media.py)
+    "own_notices": True,
     # Кнопки Threads различаются только подписями, поэтому здесь подписи на трёх языках
     "acts": {
         "like": """function(key, on) {
@@ -119,7 +120,21 @@ def convert_person(u):
 
 
 def notices(text):
-    return []  # устройство ответа пока неизвестно: уведомления Threads открываются на его странице
+    found = [n for doc in documents(text) for n in walk(doc, "sender_users")]
+    return safely(found, convert_notice)
+
+
+def convert_notice(n):
+    part = lambda key: (dig(n, key, "text") or "").strip()
+    who = [dig(e, "node") or {} for e in dig(n, "sender_users", "edges") or []]
+    name = f"{n.get('notif_name') or ''} {n.get('icon') or ''}".lower()
+    kind = next((k for k in ("repost", "like", "follow", "reply") if k in name), "reply" if "mention" in name or "comment" in name else "other")
+    media = n.get("ufi_media")
+    ts = int(n.get("timestamp") or 0)
+    return {"id": f"t:!{n.get('edge_id') or n.get('pk') or ts}", "net": "t", "kind": kind, "text": " ".join(filter(None, (part("title"), part("body")))),
+            "detail": part("subtitle"), "ts": ts // 1000 if ts > 10 ** 11 else ts,
+            "people": [{"id": f"t:@{p['username']}", "name": p.get("full_name") or p["username"], "avatar": web_url(p.get("profile_pic_url"))} for p in who if p.get("username")],
+            "post": next(iter(safely([media], convert)), None) if media else None}
 
 
 def convert(post, nested=False):
@@ -131,6 +146,7 @@ def convert(post, nested=False):
     if share.get("reposted_post") and not nested:
         original = convert(share["reposted_post"], nested=True)
         if original:
+            original["at"] = int(post.get("taken_at") or 0)
             original["by"] = person.get("full_name") or person.get("username") or ""
         return original
 

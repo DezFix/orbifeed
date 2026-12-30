@@ -1,4 +1,7 @@
 // Перевод на самом телефоне. Тексты никуда не отправляются, языковые файлы скачиваются один раз.
+// Переводим на язык телефона. SOURCE: языки, у которых в файлах Mozilla общий переводчик
+const TARGET = navigator.language.slice(0, 2);
+const SOURCE = { hr: "hbs", sr: "hbs", bs: "hbs", nn: "nb", no: "nb" };
 const OLD_CODES = { in: "id", iw: "he" }; // так языки до сих пор называет X
 const langName = (code) => { try { return new Intl.DisplayNames(["ru"], { type: "language" }).of(code); } catch { return code; } };
 const TEXTS = new Map(); // id поста или цитаты -> { net, text, lang }
@@ -11,10 +14,18 @@ function guessLang(text) {
   if (/^[a-z]{2}$/.test(found) && found !== "un") return found;
   if (/[іїєґ]/i.test(plain)) return "uk";
   for (const [re, code] of [[/[а-яё]/i, "ru"], [/[\u3040-\u30ff]/, "ja"], [/[\uac00-\ud7af]/, "ko"], [/[\u4e00-\u9fff]/, "zh"], [/[\u0600-\u06ff]/, "ar"]]) if (re.test(plain)) return code;
-  return "en";
+  // Телефон не определил язык: ищем частые короткие слова
+  const words = plain.toLowerCase().split(/[^\p{L}']+/u);
+  const score = ([, list]) => words.filter((w) => list.includes(w)).length;
+  const best = Object.entries(COMMON).map(([code, list]) => [code, list.split(" ")]).sort((a, b) => score(b) - score(a))[0];
+  return score(best) ? best[0] : "en";
 }
-const isForeign = (t) => !!t.text && t.lang !== "none" && t.lang !== prefs.lang;
-const pairsFor = (from, to) => (from === "en" || to === "en" ? [`${from}-${to}`] : [`${from}-en`, `en-${to}`]);
+const COMMON = { en: "the and is of to in that it you for with this are was", es: "el los que de y en una por con para es como pero más está", pt: "o os que não uma em para com é você mais isso do da",
+  fr: "le les des est et une pas que dans pour je vous sur avec", de: "der die das und ist nicht ich ein eine mit für auf wir auch", it: "il che di non è una per sono con gli questo della anche",
+  pl: "nie to się jest na że do co jak ale tak czy", tr: "bir ve bu için çok ne daha ama gibi değil var", nl: "de het een en van ik niet dat is op zijn voor", id: "yang dan di ini itu dengan untuk tidak ada saya",
+  vi: "và là của không có một cho người này được", cs: "je se na že to jsem ale jako není pro", sv: "och är att det som en inte jag på för", ro: "și este nu în cu pe care mai sunt" };
+const isForeign = (t) => !!t.text && t.lang !== "none" && t.lang !== TARGET;
+const pairsFor = (from, to) => ((from) => (from === "en" || to === "en" ? [`${from}-${to}`] : [`${from}-en`, `en-${to}`]))(SOURCE[from] || from);
 
 function textBlock(id, net, text, lang) {
   if (!text) return "";
@@ -57,8 +68,8 @@ function changeLang() {
 function resetEngine() { tr.engine?.delete?.(); tr.engine = null; tr.have = null; }
 
 // Переводчик работает по одному тексту: новый запрос отменил бы предыдущий, поэтому выстраиваем очередь.
-function translateText(text, from, to = prefs.lang) {
-  const job = tr.chain.then(async () => (await (await engine()).translate({ from, to, text, html: false })).target.text);
+function translateText(text, from, to = TARGET) {
+  const job = tr.chain.then(async () => (await (await engine()).translate({ from: SOURCE[from] || from, to, text, html: false })).target.text);
   tr.chain = job.catch(() => {});
   return job;
 }
@@ -73,7 +84,7 @@ async function showTranslation(id) {
 async function translateId(id) {
   if (tr.shown.has(id)) { tr.shown.delete(id); return redrawText(id); }
   const t = TEXTS.get(id), have = await haveLangs();
-  const missing = pairsFor(t.lang, prefs.lang).filter((p) => !have[p]);
+  const missing = pairsFor(t.lang, TARGET).filter((p) => !have[p]);
   if (!missing.length) return showTranslation(id);
   openSheet(sheetHead("Перевод на телефоне") + `<p>Нужно один раз скачать язык «${esc(langName(t.lang))}»: около ${missing.length * 25} МБ. После этого перевод работает без интернета, и тексты никуда не отправляются.</p>
     <p class="note" id="langstate" role="status">Файлы Mozilla, те же, что в Firefox.</p><button class="primary wide" data-do="getLang" data-id="${esc(id)}" data-pairs="${missing.join(",")}">Скачать</button>`);
@@ -87,7 +98,7 @@ async function downloadLang(id, pairs) {
     const s = await api("langs");
     const bad = pairs.find((p) => s.errors[p]);
     if (bad) {
-      say(s.errors[bad] === "LookupError" ? "Для этого языка перевода пока нет." : "Не скачалось. Проверьте интернет и попробуйте ещё раз.");
+      say(s.errors[bad] === "LookupError" ? "Для этой пары языков перевода пока нет." : "Не скачалось. Проверьте интернет и попробуйте ещё раз.");
       if (button) button.disabled = false;
       return;
     }
@@ -106,7 +117,7 @@ const textWatcher = new IntersectionObserver((entries) => entries.forEach(async 
   const id = target.dataset.tx, t = TEXTS.get(id);
   if (!isIntersecting || !prefs.autoTranslate || !t || !isForeign(t) || tr.tried.has(id)) return;
   const have = await haveLangs();
-  if (!pairsFor(t.lang, prefs.lang).every((p) => have[p])) return;
+  if (!pairsFor(t.lang, TARGET).every((p) => have[p])) return;
   tr.tried.add(id);
   showTranslation(id);
 }), { rootMargin: "200px" });

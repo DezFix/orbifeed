@@ -7,7 +7,7 @@ import time
 
 ROOT = pathlib.Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "android/app/src/main/python"), str(ROOT / "tests")]
-from core import server  # noqa: E402
+from core import media, server  # noqa: E402
 from samples import t_body, thread, tweet, x_body  # noqa: E402
 
 SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: false, t: false};
@@ -15,12 +15,14 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   const later = (n, d) => setTimeout(() => onNative(n, d), 200);
   if (name === 'logins') return JSON.stringify(shimOn);
   if (name === 'version') return '0.1.7';
-  if (name === 'checkUpdate') later('update', { state: 'ready', version: '0.1.8', percent: 0 });
+  if (name === 'checkUpdate') later('update', { state: 'ready', version: '0.1.8', percent: 0, notes: ['Профили догружают старые посты', 'Окно с описанием новой версии'] });
   if (name === 'installUpdate') later('update', { state: 'loading', version: '0.1.8', percent: 40 });
   if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
   if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
+  if (name === 'canLock') return true;
+  if (name === 'more') a[1].split(',').forEach((net) => later('moreDone', { what: a[0], net }));
   if (name === 'language') return '';
   if (name === 'visit') later('threadDone', { post: a[0], ok: !a[0].includes('404') });
   if (name === 'act') later('acted', { kind: a[0], id: a[1], on: a[2], ok: !window.shimFail, clicked: false });
@@ -65,6 +67,11 @@ if __name__ == "__main__":
     server.ingest("x", "SearchTimeline", "", "", "x:?u:море", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}")}} for i in range(4)]))
     server.ingest("x", "SearchTimeline", "", "", "x:?p:море", x_body(*rich))
     server.ingest("t", "", "", "", "t:?u:море", t_body(thread("302")))
+    # Видео Threads идёт через ядро: проверяем этот путь на открытом ролике
+    media.HOSTS = (*media.HOSTS, "interactive-examples.mdn.mozilla.net")
+    server.NETS["t"].CONFIG["media_hosts"] = list(media.HOSTS)
+    server.ingest("t", "", "/following", "", "", t_body(thread("303", "Видео из Threads", taken_at=int(time.time()), video_versions=[{"url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"}],
+                                                               image_versions2={"candidates": [{"url": shots[1]}]}, original_width=960, original_height=640)))
     note = lambda i, kind, text: {"itemContent": {"id": i, "notification_icon": kind, "rich_message": {"text": text}, "timestamp_ms": str(int(time.time() * 1000) - 300000),
         "template": {"from_users": [{"user_results": {"result": human(f"sea{n}", f"Море {n}")}} for n in range(3)], "target_objects": [{"tweet_results": {"result": rich[1]}}] if kind == "heart_icon" else []}}}
     server.ingest("x", "NotificationsTimeline", "", "", "x:!", json.dumps({"entries": [note("n1", "heart_icon", "Море 0 и ещё двое отметили ваш пост"), note("n2", "person_icon", "Море 1 читает вас")]}))

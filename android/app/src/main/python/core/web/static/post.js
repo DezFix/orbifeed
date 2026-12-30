@@ -3,6 +3,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 const initials = (n) => [...String(n || "?").trim()].slice(0, 1).join("").toUpperCase();
 const short = (n) => (n < 1000 ? n : n < 1e6 ? `${(n / 1e3).toFixed(1).replace(".", ",")} тыс.` : `${(n / 1e6).toFixed(1).replace(".", ",")} млн`);
+// Коротко, чтобы пять кнопок под постом помещались на узком экране
+const tiny = (n) => { const [v, end] = n < 1000 ? [n, ""] : n < 1e6 ? [n / 1e3, "К"] : [n / 1e6, "М"]; return `${v < 10 && end ? (Math.floor(v * 10) / 10).toString().replace(".", ",") : Math.floor(v)}${end}`; };
 function ago(ts) {
   const m = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
   if (m < 1) return "сейчас";
@@ -31,7 +33,7 @@ function mediaHtml(p) {
   const grid = photos.length ? `<div class="photos n${Math.min(photos.length, 4)}" ${photos.length === 1 ? ratio(photos[0]) : ""}>${photos.slice(0, 4).map((m, i) =>
     `<button ${open(m)} aria-label="Открыть фото ${i + 1}: ${esc(m.alt || "без описания")}"><img src="${esc(m.url)}" alt="" loading="lazy">${i === 3 && rest > 0 ? `<span class="rest">+${rest}</span>` : ""}</button>`).join("")}</div>` : "";
   return grid + media.filter((m) => m.type !== "photo").map((m) => `<button class="clip" ${ratio(m)} ${open(m)} aria-label="${m.type === "gif" ? "Открыть гифку" : `Смотреть видео${m.sec ? `, ${clock(m.sec)}` : ""}`}">
-    <video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="${m.poster ? "none" : "metadata"}" playsinline muted loop data-kind="${m.type}" tabindex="-1"></video>
+    <video src="${esc(videoUrl(m.url))}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="${m.poster ? "none" : "metadata"}" playsinline muted loop data-kind="${m.type}" tabindex="-1"></video>
     <span class="play"></span><span class="tag">${m.type === "gif" ? "GIF" : m.sec ? clock(m.sec) : "Видео"}</span></button>`).join("");
 }
 
@@ -49,9 +51,9 @@ function extrasHtml(p) {
 function actsHtml(p) {
   const b = (name, ic, label, n, on) => `<button data-do="${name}" data-id="${esc(p.id)}" class="${name}" aria-label="${label}${n === "" ? "" : ` ${n}`}"
     ${on === undefined ? "" : `aria-pressed="${!!on}"`}>${icon(ic)}${n === "" ? "" : `<span>${n}</span>`}</button>`;
-  return `<div class="acts" data-acts="${esc(p.id)}">${b("open", "reply", "Комментарии", short(p.replies))}
-    ${b("like", "like", "Нравится", prefs.counts ? short(p.likes) : "", p.liked)}
-    ${b("repost", "repost", "Репост", prefs.counts ? short(p.reposts) : "", p.reposted)}
+  return `<div class="acts" data-acts="${esc(p.id)}">${b("open", "reply", "Комментарии", tiny(p.replies))}
+    ${b("like", "like", "Нравится", prefs.counts ? tiny(p.likes) : "", p.liked)}
+    ${b("repost", "repost", "Репост", prefs.counts ? tiny(p.reposts) : "", p.reposted)}
     ${b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved)}
     ${b("more", "more", "Ещё", "")}</div>`;
 }
