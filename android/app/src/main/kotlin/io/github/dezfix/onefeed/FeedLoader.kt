@@ -10,9 +10,11 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
         private set
     private var wanted = ""
     private var attempt = 0
+    private var round = 0L
 
-    fun refresh(feed: String) {
+    fun refresh(feed: String, round: Long = System.currentTimeMillis()) {
         wanted = feed
+        this.round = round
         attempt = 0
         next()
     }
@@ -22,6 +24,7 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
         attempt++
         val p = page ?: makePage().also { page = it }
         p.feed = wanted
+        p.round = round
         Log.add(net.name, "попытка $attempt, лента $wanted")
         val job = p.start(net.feedUrl(wanted))
         if (net.prepareJs.isNotEmpty()) p.poll(job, "(${net.prepareJs})(${quote(wanted)})", 200) { ok -> Log.add(net.name, if (ok) "вкладка выбрана" else "вкладка не найдена") }

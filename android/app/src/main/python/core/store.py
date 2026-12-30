@@ -24,6 +24,10 @@ class Store:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        # round — какое это обновление ленты, pos — место внутри него
+        if "round" not in {c[1] for c in self.db.execute("PRAGMA table_info(feeds)")}:
+            self.db.executescript("ALTER TABLE feeds ADD COLUMN round INTEGER DEFAULT 0; ALTER TABLE feeds ADD COLUMN pos INTEGER DEFAULT 0;")
+        self.rounds = {}  # лента -> последнее обновление, даже если нового оно не принесло
 
     def _posts(self, sql, args=()):
         with self.lock:
@@ -37,15 +41,22 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO posts VALUES(?,?,?,?,?)",
                         (post["id"], post["net"], post.get("at") or post["ts"], json.dumps(post, ensure_ascii=False), time.time()))
 
-    def add_feed(self, feed, posts):
+    def add_feed(self, feed, posts, round=0):
+        """Уже показанный пост остаётся на своём месте, новый встаёт в текущее обновление."""
         with self.lock, self.db:
+            round = self.rounds[feed] = max(round, self._round(feed))
             for p in posts:
                 self._put(p)
-                self.db.execute("INSERT OR REPLACE INTO feeds VALUES(?,?,?)", (feed, p["id"], time.time()))
+                pos = self.db.execute("SELECT COUNT(*) FROM feeds WHERE feed = ? AND round = ? AND id LIKE ?", (feed, round, p["net"] + ":%")).fetchone()[0]
+                self.db.execute("INSERT INTO feeds(feed, id, seen, round, pos) VALUES(?,?,?,?,?) ON CONFLICT(feed, id) DO UPDATE SET seen = excluded.seen",
+                                (feed, p["id"], time.time(), round, pos))
             self.db.execute("DELETE FROM feeds WHERE feed = ? AND id NOT IN (SELECT id FROM feeds WHERE feed = ? ORDER BY seen DESC LIMIT ?)", (feed, feed, KEEP))
             self.db.execute("DELETE FROM posts WHERE seen < ? AND id NOT IN (SELECT id FROM feeds)", (time.time() - 3 * 86400,))
             self.db.execute("DELETE FROM comments WHERE id NOT IN (SELECT id FROM posts)")
             self.db.execute("DELETE FROM people WHERE seen < ?", (time.time() - 30 * 86400,))
+
+    def _round(self, feed):
+        return self.rounds.get(feed) or self.db.execute("SELECT COALESCE(MAX(round), 0) FROM feeds WHERE feed = ?", (feed,)).fetchone()[0]
 
     def add_thread(self, parent, posts):
         main = next((p for p in posts if p["id"] == parent), None) or self.post(parent)
@@ -164,21 +175,21 @@ class Store:
         return self._posts("SELECT p.data FROM comments c JOIN posts p USING(id) WHERE c.parent = ? ORDER BY c.pos", (post_id,))
 
     def feed(self, feed, ranker="local", limit=300):
-        posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = ? ORDER BY p.ts DESC LIMIT ?", (feed, limit))
         if feed != "me":
-            return posts
-        if ranker == "net":
-            with self.lock:
-                order = {r[0]: i for i, r in enumerate(self.db.execute("SELECT id FROM feeds WHERE feed = 'me' ORDER BY seen DESC"))}
-            return sorted(posts, key=lambda p: order[p["id"]])
+            return self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = ? ORDER BY p.ts DESC LIMIT ?", (feed, limit))
+        # Рекомендации бывают вчерашними, поэтому сверху не самые молодые посты, а те, что принесло последнее обновление
+        posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'me' ORDER BY f.round DESC, f.pos, CASE WHEN f.round THEN f.seen ELSE -f.seen END LIMIT ?", (limit,))
         with self.lock:
+            place = {r[0]: (r[1], r[2]) for r in self.db.execute("SELECT id, round, pos FROM feeds WHERE feed = 'me'")}
             weights = dict(self.db.execute("SELECT id, weight FROM authors"))
-        now = time.time()
+            latest = self._round("me")
         for p in posts:
-            liked = weights.get(f"{p['net']}:{p['user']}", 0)
+            p["now"] = place[p["id"]][0] == latest
+            liked = weights.get(f"{p['net']}:{p['user']}", 0) if ranker == "local" else 0
             p["why"] = "Вы отмечали посты этого автора" if liked > 0 else ""
-            p["score"] = min(liked, 5) * 4 - (now - p["ts"]) / 3600
-        return sorted(posts, key=lambda p: -p["score"])
+            p["lift"] = (min(liked, 5) * 3 + 0.5) if liked > 0 else 0  # на сколько мест поднять внутри своего обновления
+        posts.sort(key=lambda p: (-place[p["id"]][0], place[p["id"]][1] - p.pop("lift")))
+        return posts
 
     def set_liked(self, post_id, on):
         post = self.post(post_id)

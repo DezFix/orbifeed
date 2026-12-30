@@ -24,6 +24,8 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     val web = WebView(context)
     var feed = ""
     var post = ""
+    /** Номер обновления ленты: всё, что страница пришлёт до следующего, относится к нему. */
+    var round = 0L
     /** Прочитано ли что-нибудь для текущей страницы. */
     var got = false
 

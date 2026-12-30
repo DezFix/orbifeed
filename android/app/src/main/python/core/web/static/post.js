@@ -40,12 +40,12 @@ function mediaHtml(p) {
 function extrasHtml(p) {
   const l = p.link;
   const total = (p.poll || []).reduce((s, o) => s + o.count, 0);
-  return (p.poll ? `<div class="poll">${p.poll.map((o) => {
+  return (p.poll ? `<div class="poll">${p.poll.map((o, i) => {
     const pct = total ? Math.round((o.count / total) * 100) : 0;
-    return `<div class="result" style="--pct:${pct}%"><span>${esc(o.label)}</span><span>${pct}%</span></div>`; }).join("")}</div>` : "") +
+    return `<div class="result" style="--pct:${pct}%"><span>${textLabel(`${p.id}!o${i}`, p.net, o.label, p.lang)}</span><span>${pct}%</span></div>`; }).join("")}</div>` : "") +
     (p.quote ? `<div class="quote" role="link" tabindex="0" data-do="open" data-id="${esc(p.quote.id)}" data-url="${esc(p.quote.url)}"><strong>${esc(p.quote.name)}</strong>${textBlock(p.quote.id, p.net, p.quote.text, p.quote.lang)}${mediaHtml({ net: p.net, ...p.quote })}</div>` : "") +
     (l && (l.title || l.image) ? `<button class="linkcard" data-do="link" data-url="${esc(l.url)}">${l.image ? `<img src="${esc(l.image)}" alt="" loading="lazy">` : ""}
-      <span><strong>${esc(l.title || l.host)}</strong><small>${esc(l.host)}</small></span></button>` : "");
+      <span><strong>${textLabel(`${p.id}!l`, p.net, l.title, "") || esc(l.host)}</strong><small>${esc(l.host)}</small></span></button>` : "");
 }
 
 function actsHtml(p) {

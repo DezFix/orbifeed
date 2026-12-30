@@ -20,6 +20,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
   if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
+  if (name === 'refresh' && a[0] === 'me') return void fetch('/fake/' + (window.fakeRound = (window.fakeRound || 2) + 1)).then(() => a[1].split(',').forEach((net) => { onNative('feed', { net, feed: 'me' }); onNative('status', { net, feed: 'me', state: 'done' }); }));
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
   if (name === 'canLock') return true;
   if (name === 'more') a[1].split(',').forEach((net) => later('moreDone', { what: a[0], net }));
@@ -32,6 +33,14 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
 
 if __name__ == "__main__":
     when = time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(time.time() - 600))
+    fake, plain_app = {}, server.create_app
+
+    def with_fake(key):
+        app = plain_app(key)
+        app.get("/fake/<int:n>")(lambda n: {"count": fake["page"](n)})
+        return app
+
+    server.create_app = with_fake
     port = server.start(tempfile.mkdtemp(), "dev", 5058)
     server_app_page = ROOT / "android/app/src/main/python/core/web/index.html"
     original = server.render_template
@@ -76,9 +85,13 @@ if __name__ == "__main__":
     server.NETS["t"].CONFIG["media_hosts"] = list(media.HOSTS)
     server.ingest("t", "", "/following", "", "", t_body(thread("303", "Видео из Threads", taken_at=int(time.time()), video_versions=[{"url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"}],
                                                                image_versions2={"candidates": [{"url": shots[1]}]}, original_width=960, original_height=640)))
+    for i, words in enumerate(["Heute war das Wetter schön und wir sind lange am Fluss spazieren gegangen.", "Hoy hemos visto el mar por primera vez en muchos años.", "The museum opens again next week after a long renovation."]):
+        server.ingest("x", "HomeTimeline", "", "me", "", x_body(tweet(str(500 + i), words, user=f"guest{i}", legacy={"lang": ["de", "es", "en"][i]})), 2)
     note = lambda i, kind, text: {"itemContent": {"id": i, "notification_icon": kind, "rich_message": {"text": text}, "timestamp_ms": str(int(time.time() * 1000) - 300000),
         "template": {"from_users": [{"user_results": {"result": human(f"sea{n}", f"Море {n}")}} for n in range(3)], "target_objects": [{"tweet_results": {"result": rich[1]}}] if kind == "heart_icon" else []}}}
     server.ingest("x", "NotificationsTimeline", "", "", "x:!", json.dumps({"entries": [note("n1", "heart_icon", "Море 0 и ещё двое отметили ваш пост"), note("n2", "person_icon", "Море 1 читает вас")]}))
+    # Каждое обновление «Для меня» приносит новые, но не самые свежие посты
+    fake["page"] = lambda n: server.ingest("x", "HomeTimeline", "", "me", "", x_body(*[tweet(str(n * 100 + i), f"Fresh recommendation number {i} of update {n}, and it is about the sea.", user="new", when="Tue Dec 29 10:00:00 +0000 2026", legacy={"lang": "en"}) for i in range(6)]), n)
     print(f"http://127.0.0.1:{port}/open?key=dev", flush=True)
     while True:
         time.sleep(3600)

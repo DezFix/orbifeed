@@ -45,7 +45,7 @@ def test_comments_only_from_this_conversation(client):
 def test_like_changes_ranking_and_can_be_undone(client):
     a = tweet("1", user="fav", when="Wed Dec 30 08:00:00 +0000 2026")
     b = tweet("2", user="other", when="Wed Dec 30 09:00:00 +0000 2026")
-    server.ingest("x", "HomeTimeline", "", "me", "", x_body(a, b))
+    server.ingest("x", "HomeTimeline", "", "me", "", x_body(b, a))
     order = lambda: [p["id"] for p in client.get("/api/feed/me", **client.base).json]
     assert order() == ["x:2", "x:1"]
     client.post("/api/liked", json={"id": "x:1", "on": True}, **client.base)

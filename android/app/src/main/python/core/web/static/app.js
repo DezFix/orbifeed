@@ -71,7 +71,7 @@ const screens = {
   feed: () => {
     const list = visible(state.lists[state.feed]);
     const busy = Object.values(state.busy).some(Boolean);
-    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}</div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
+    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
       active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</p>` };
   },
   notices: noticesScreen,
@@ -108,7 +108,7 @@ const screens = {
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
   }).join("") + (key === "updates" ? updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") : "") +
-    (key === "translate" ? `<p class="note">Переводим на ${esc(langName(TARGET))}: это язык вашего телефона. Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>` : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
+    (key === "translate" ? `<p class="note">Переводим на ${esc(langName(TARGET))}: это язык вашего телефона. Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
   post: (id) => {
     const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
@@ -131,7 +131,7 @@ function patchList(list) {
   let place = box.firstElementChild, passed = false;
   for (const p of list) {
     const why = state.feed === "me" && prefs.why ? p.why || `Из рекомендаций ${NETS[p.net].name}` : "";
-    const { score, ...rest } = p;
+    const { now, ...rest } = p;
     const sig = JSON.stringify([rest, why, prefs.counts]);
     let el = old.get(p.id);
     if (!el || el.sig !== sig) {
@@ -241,7 +241,8 @@ const onFeed = () => state.tab === "feed" && !current();
 
 // ---------- Загрузка ----------
 async function loadFeed(feed) {
-  state.lists[feed] = remember(await api(`feed/${feed}`));
+  // Каждый раз просим с запасом, иначе догруженные посты не попадут в список
+  state.lists[feed] = remember(await api(`feed/${feed}?n=${Math.max(300, state.lists[feed].length + 100)}`));
   if (onFeed() && state.feed === feed) { render(); if (state.lists[feed].length) restorePlace(feed); }
 }
 function refresh(force = false) {
@@ -251,7 +252,7 @@ function refresh(force = false) {
   paging.delete(state.feed);
   nets.forEach((n) => { state.busy[n] = true; state.trouble[n] = ""; });
   Native.refresh(state.feed, nets.join(","));
-  if (onFeed()) render();
+  if (onFeed()) { if (force) $("#screen").scrollTo({ top: 0 }); render(); }
 }
 async function loadThread(id, failed = false) {
   const t = await api(`post/${encodeURIComponent(id)}`);
@@ -273,7 +274,7 @@ const events = {
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
-    if (onFeed()) render();
+    if (onFeed()) { render(); maybeMore(); }
   },
   update: (u) => {
     state.update = u;
@@ -286,7 +287,7 @@ const events = {
     clearTimeout(p.timer);
     p.busy = false;
     p.empty = countOf(what) > p.len ? 0 : p.empty + 1;
-    if (p.empty >= 3) { p.end = true; if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
+    if (p.empty >= 3) { p.end = true; if (what === "me" && !countOf(what)) toast("Соцсети пока не прислали ничего нового"); if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
     if (current()?.arg === what) render();
     maybeMore();
   },
@@ -379,6 +380,8 @@ const actions = {
   ...peopleActions,
   translate: (d) => translateId(d.id),
   getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
+  getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
+  keepLang: (d) => { tr.shown.clear(); setPref("keepLangs", prefs.keepLangs.includes(d.lang) ? prefs.keepLangs.filter((l) => l !== d.lang) : [...prefs.keepLangs, d.lang]); render(); },
   dropLangs: async () => { await fetch("/api/langs", { method: "DELETE" }); resetEngine(); changeLang(); toast("Скачанные языки удалены"); },
   fresh: () => { state.fresh[state.feed].clear(); drawFresh(); $("#screen").scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" }); },
   tab: async (d) => {
@@ -437,7 +440,7 @@ const actions = {
     const p = state.posts.get(d.id), id = esc(d.id), who = personId(p), t = TEXTS.get(d.id);
     const line = (attrs, ic, text) => `<button class="line" ${attrs}>${icon(ic)}<span>${text}</span></button>`;
     openSheet(sheetHead("Пост") + line(`data-do="share" data-url="${esc(p.url)}"`, "out", "Поделиться ссылкой") + line(`data-do="copyLink" data-url="${esc(p.url)}"`, "copy", "Скопировать ссылку") +
-      (t && isForeign(t) ? line(`data-do="menuTranslate" data-id="${id}"`, "translate", tr.shown.has(d.id) ? "Показать оригинал" : "Перевести") : "") +
+      (t && isForeign(t) ? line(`data-do="menuTranslate" data-id="${id}"`, "translate", isTranslated(d.id, t) ? "Показать оригинал" : "Перевести") : "") +
       line(`data-do="person" data-id="${esc(who)}"`, "person", `Страница: ${esc(p.name)}`) +
       line(`data-do="mute" data-id="${esc(who)}"`, "close", prefs.mutedUsers.includes(who.toLowerCase()) ? "Вернуть автора в ленту" : "Скрыть автора из ленты") +
       line(`data-do="original" data-id="${id}"`, "next", `Открыть на сайте ${esc(NETS[p.net].name)}`));
@@ -500,6 +503,7 @@ document.addEventListener("input", (e) => {
   if (k === "lock" && e.target.checked && !Native.canLock()) { e.target.checked = false; return toast("Сначала включите блокировку экрана в настройках телефона"); }
   setPref(k, e.target.type === "checkbox" ? e.target.checked : e.target.value);
   applyLook();
+  if (k === "translateAll") { tr.shown.clear(); render(); }
 });
 // Если картинка не загрузилась, убираем её, под аватаром останется буква.
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.remove(); }, true);
@@ -516,10 +520,17 @@ function morePlace() {
 }
 // Догрузка повторяется, пока до конца списка близко и сеть присылает новое. Три пустых ответа подряд — посты кончились.
 const paging = new Map(); // что листаем -> { busy, wait, len, empty, end }
-const countOf = (what) => (!what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.person?.id === what ? state.person.posts : []).length;
+const countOf = (what) => (what === "me" ? state.lists.me.filter((p) => p.now) : !what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.person?.id === what ? state.person.posts : []).length;
+// В «Для меня» новое просим, когда заканчиваются посты последнего обновления: ниже уже виденные
+function farFromEnd(s) {
+  if (!onFeed() || state.feed !== "me") return s.scrollTop + s.clientHeight < s.scrollHeight - 1600;
+  const last = visible(state.lists.me).filter((p) => p.now).at(-1), el = last && $(`#list [data-post="${CSS.escape(last.id)}"]`);
+  return !!el && el.getBoundingClientRect().bottom > s.getBoundingClientRect().bottom + 1600;
+}
 function maybeMore(force = false) {
   const s = $("#screen");
-  if (!force && s.scrollTop + s.clientHeight < s.scrollHeight - 1600) return;
+  if (onFeed() && Object.values(state.busy).some(Boolean)) return; // сначала закончится обновление
+  if (!force && farFromEnd(s)) return;
   for (const [what, nets] of morePlace() || []) {
     const p = paging.get(what) || { empty: 0 };
     if (p.busy || p.end || visiting.has(what)) continue;
@@ -534,6 +545,9 @@ $("#screen").addEventListener("scroll", () => {
   if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) readPlace(); }, 300); }
   maybeMore();
 }, { passive: true });
+
+// Вернулись в приложение: если прошло больше пяти минут, лента обновится сама
+document.addEventListener("visibilitychange", () => { if (!document.hidden && onFeed()) refresh(); });
 
 Native.setPrefs(JSON.stringify(prefs));
 render();

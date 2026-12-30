@@ -5,7 +5,8 @@ const SOURCE = { hr: "hbs", sr: "hbs", bs: "hbs", nn: "nb", no: "nb" };
 const OLD_CODES = { in: "id", iw: "he" }; // так языки до сих пор называет X
 const langName = (code) => { try { return new Intl.DisplayNames(["ru"], { type: "language" }).of(code); } catch { return code; } };
 const TEXTS = new Map(); // id поста или цитаты -> { net, text, lang }
-const tr = { engine: null, have: null, done: new Map(), shown: new Set(), tried: new Set(), chain: Promise.resolve(), job: 0 };
+const tr = { engine: null, have: null, done: new Map(), shown: new Set(), failed: new Set(), chain: Promise.resolve(),
+  queue: new Set(), working: false, ask: new Set(), getting: new Map(), none: new Set() };
 
 function guessLang(text) {
   const plain = text.replace(/https?:\/\/\S+|[@#][\w.]+/g, " ").trim();
@@ -25,18 +26,30 @@ const COMMON = { en: "the and is of to in that it you for with this are was", es
   pl: "nie to się jest na że do co jak ale tak czy", tr: "bir ve bu için çok ne daha ama gibi değil var", nl: "de het een en van ik niet dat is op zijn voor", id: "yang dan di ini itu dengan untuk tidak ada saya",
   vi: "và là của không có một cho người này được", cs: "je se na že to jsem ale jako není pro", sv: "och är att det som en inte jag på för", ro: "și este nu în cu pe care mai sunt" };
 const isForeign = (t) => !!t.text && t.lang !== "none" && t.lang !== TARGET;
+// Переводим сами: всё чужое, кроме языков, которые человек попросил не трогать
+const isAuto = (t) => prefs.translateAll && isForeign(t) && !prefs.keepLangs.includes(t.lang);
 const pairsFor = (from, to) => ((from) => (from === "en" || to === "en" ? [`${from}-${to}`] : [`${from}-en`, `en-${to}`]))(SOURCE[from] || from);
 
 function textBlock(id, net, text, lang) {
-  if (!text) return "";
-  const old = TEXTS.get(id);
-  if (!old || old.text !== text) { TEXTS.set(id, { net, text, lang: OLD_CODES[lang] || lang || guessLang(text) }); tr.done.delete(id); }
-  return `<div class="tx" data-tx="${esc(id)}">${textInner(id)}</div>`;
+  return text ? `<div class="tx" data-tx="${esc(noteText(id, net, text, lang))}">${textInner(id)}</div>` : "";
 }
+// Короткая подпись без кнопок: заголовок ссылки, вариант опроса
+function textLabel(id, net, text, lang) {
+  return text ? `<span class="tx" data-tx="${esc(noteText(id, net, text, lang, true))}">${textInner(id)}</span>` : "";
+}
+function noteText(id, net, text, lang, plain = false) {
+  const old = TEXTS.get(id);
+  if (!old || old.text !== text) { TEXTS.set(id, { net, text, plain, lang: OLD_CODES[lang] || lang || guessLang(text) }); tr.done.delete(id); tr.failed.delete(id); }
+  return id;
+}
+// shown: в ручном режиме это посты, где попросили перевод, в автоматическом — где попросили оригинал
+const isTranslated = (id, t) => tr.done.has(id) && tr.shown.has(id) !== isAuto(t);
 function textInner(id) {
-  const t = TEXTS.get(id);
-  if (tr.shown.has(id) && tr.done.has(id)) return textHtml(tr.done.get(id), t.net) + `<button class="translate" data-do="translate" data-id="${esc(id)}">Показать оригинал</button>`;
-  return textHtml(t.text, t.net) + (isForeign(t) ? `<button class="translate" data-do="translate" data-id="${esc(id)}">Перевести (${esc(langName(t.lang))})</button>` : "");
+  const t = TEXTS.get(id), on = isTranslated(id, t);
+  if (t.plain) return esc(on ? tr.done.get(id) : t.text);
+  const button = (text) => `<button class="translate" data-do="translate" data-id="${esc(id)}">${text}</button>`;
+  if (on) return textHtml(tr.done.get(id), t.net) + button(isAuto(t) ? "Оригинал" : "Показать оригинал");
+  return textHtml(t.text, t.net) + (!isForeign(t) || (prefs.translateAll && !tr.done.has(id)) ? "" : button(`Перевести (${esc(langName(t.lang))})`));
 }
 const redrawText = (id) => document.querySelectorAll(`[data-tx="${CSS.escape(id)}"]`).forEach((el) => { el.innerHTML = textInner(id); });
 
@@ -62,7 +75,7 @@ async function engine() {
   return tr.engine;
 }
 function changeLang() { 
-  for (const s of [tr.done, tr.shown, tr.tried]) s.clear();
+  for (const s of [tr.done, tr.shown, tr.failed, tr.none, tr.ask, tr.queue]) s.clear();
   document.querySelectorAll("[data-tx]").forEach((el) => { el.innerHTML = textInner(el.dataset.tx); });
 }
 function resetEngine() { tr.engine?.delete?.(); tr.engine = null; tr.have = null; }
@@ -77,48 +90,100 @@ async function showTranslation(id) {
   const t = TEXTS.get(id);
   try {
     if (!tr.done.has(id)) tr.done.set(id, await translateText(t.text, t.lang));
-    tr.shown.add(id);
+    if (!isAuto(t)) tr.shown.add(id);
     redrawText(id);
   } catch { toast("Не получилось перевести этот текст"); }
 }
 async function translateId(id) {
-  if (tr.shown.has(id)) { tr.shown.delete(id); return redrawText(id); }
-  const t = TEXTS.get(id), have = await haveLangs();
+  const t = TEXTS.get(id);
+  if (tr.done.has(id)) { if (!tr.shown.delete(id)) tr.shown.add(id); return redrawText(id); }
+  const have = await haveLangs();
   const missing = pairsFor(t.lang, TARGET).filter((p) => !have[p]);
   if (!missing.length) return showTranslation(id);
   openSheet(sheetHead("Перевод на телефоне") + `<p>Нужно один раз скачать язык «${esc(langName(t.lang))}»: около ${missing.length * 25} МБ. После этого перевод работает без интернета, и тексты никуда не отправляются.</p>
     <p class="note" id="langstate" role="status">Файлы Mozilla, те же, что в Firefox.</p><button class="primary wide" data-do="getLang" data-id="${esc(id)}" data-pairs="${missing.join(",")}">Скачать</button>`);
 }
-async function downloadLang(id, pairs) {
-  const say = (text) => { const el = $("#langstate"); if (el) el.textContent = text; };
-  const button = $("#sheet [data-do=getLang]");
-  if (button) button.disabled = true;
+// Скачивает языковые файлы и ждёт их. Возвращает пустую строку или причину неудачи.
+async function getPairs(pairs, progress) {
   for (const pair of pairs) await api("langs", { pair });
   for (;;) {
     const s = await api("langs");
     const bad = pairs.find((p) => s.errors[p]);
-    if (bad) {
-      say(s.errors[bad] === "LookupError" ? "Для этой пары языков перевода пока нет." : "Не скачалось. Проверьте интернет и попробуйте ещё раз.");
-      if (button) button.disabled = false;
-      return;
-    }
+    if (bad) return s.errors[bad];
     if (pairs.every((p) => s.ready[p])) break;
-    say(`Скачиваем: ${Math.round(pairs.reduce((sum, p) => sum + (s.ready[p] ? 100 : s.busy[p] || 0), 0) / pairs.length)}%`);
+    progress(Math.round(pairs.reduce((sum, p) => sum + (s.ready[p] ? 100 : s.busy[p] || 0), 0) / pairs.length));
     await new Promise((r) => setTimeout(r, 500));
   }
-  resetEngine();
+  await (tr.chain = tr.chain.then(resetEngine)); // переводчик узнаёт о новом языке, когда закончит текущий текст
+  return "";
+}
+async function downloadLang(id, pairs) {
+  const say = (text) => { const el = $("#langstate"); if (el) el.textContent = text; };
+  const button = $("#sheet [data-do=getLang]");
+  if (button) button.disabled = true;
+  const error = await getPairs(pairs, (n) => say(`Скачиваем: ${n}%`)).catch(() => "offline");
+  if (error) {
+    say(error === "LookupError" ? "Для этой пары языков перевода пока нет." : "Не скачалось. Проверьте интернет и попробуйте ещё раз.");
+    if (button) button.disabled = false;
+    return;
+  }
   if ($("#langstate")) closeSheet();
   await showTranslation(id);
   watchTexts();
 }
 
-// «Переводить сразу»: переводим только то, что попало на экран, и только скачанные языки
-const textWatcher = new IntersectionObserver((entries) => entries.forEach(async ({ target, isIntersecting }) => {
-  const id = target.dataset.tx, t = TEXTS.get(id);
-  if (!isIntersecting || !prefs.autoTranslate || !t || !isForeign(t) || tr.tried.has(id)) return;
+// ---------- Лента на своём языке ----------
+// Новый язык скачиваем сами по Wi-Fi. Через мобильный интернет сначала спрашиваем.
+async function fetchLang(lang, agreed = false) {
+  if (tr.getting.has(lang) || tr.none.has(lang) || (tr.ask.has(lang) && !agreed)) return;
+  if (!agreed && !prefs.langsAny && navigator.connection?.type === "cellular") { tr.ask.add(lang); return drawLangs(); }
+  tr.getting.set(lang, 0);
+  drawLangs();
   const have = await haveLangs();
-  if (!pairsFor(t.lang, TARGET).every((p) => have[p])) return;
-  tr.tried.add(id);
-  showTranslation(id);
-}), { rootMargin: "200px" });
-function watchTexts() { if (prefs.autoTranslate) document.querySelectorAll("#screen .tx").forEach((el) => { textWatcher.unobserve(el); textWatcher.observe(el); }); }
+  const error = await getPairs(pairsFor(lang, TARGET).filter((p) => !have[p]), (n) => { tr.getting.set(lang, n); drawLangs(); }).catch(() => "offline");
+  tr.getting.delete(lang);
+  if (error) { tr.none.add(lang); if (error !== "LookupError") setTimeout(() => { tr.none.delete(lang); watchTexts(); }, 60e3); }
+  drawLangs();
+  watchTexts();
+}
+function langHtml() {
+  const names = (list) => list.map((l) => esc(langName(l))).join(", ");
+  if (tr.getting.size) return `<p class="alert calm" role="status">Скачиваем перевод: ${[...tr.getting].map(([l, n]) => `${esc(langName(l))} ${n}%`).join(", ")}</p>`;
+  return tr.ask.size ? `<button class="alert" data-do="getLangs">Скачать перевод через мобильный интернет: ${names([...tr.ask])}. До ${[...tr.ask].reduce((n, l) => n + pairsFor(l, TARGET).length * 25, 0)} МБ</button>` : "";
+}
+const drawLangs = () => { const el = $("#langbar"); if (el) el.innerHTML = langHtml(); };
+// Настройка: какие из встреченных языков показывать как есть
+function keepHtml() {
+  const met = [...new Set([...prefs.keepLangs, ...[...TEXTS.values()].filter(isForeign).map((t) => t.lang)])].sort();
+  return !prefs.translateAll || !met.length ? "" : `<h2 class="sub">Какие языки переводить</h2>` + met.map((l) =>
+    `<label class="setting"><span><strong>${esc(langName(l))}</strong></span><input type="checkbox" role="switch" data-do="keepLang" data-lang="${esc(l)}" ${prefs.keepLangs.includes(l) ? "" : "checked"}></label>`).join("");
+}
+async function wantText(id) {
+  const t = TEXTS.get(id);
+  if (!t || !isAuto(t) || tr.done.has(id) || tr.failed.has(id)) return;
+  const have = await haveLangs();
+  if (!pairsFor(t.lang, TARGET).every((p) => have[p])) return fetchLang(t.lang);
+  tr.queue.add(id);
+  if (tr.working) return;
+  tr.working = true;
+  while (tr.queue.size) {
+    // Сначала то, что ближе к глазам
+    const far = (x) => { const b = document.querySelector(`#screen [data-tx="${CSS.escape(x)}"]`)?.getBoundingClientRect(); return b ? Math.abs(b.top - innerHeight / 3) : 1e9; };
+    const next = [...tr.queue].map((x) => [far(x), x]).sort((a, b) => a[0] - b[0])[0][1], text = TEXTS.get(next);
+    tr.queue.delete(next);
+    try {
+      const done = await translateText(text.text, text.lang);
+      if (TEXTS.get(next) === text) { tr.done.set(next, done); redrawText(next); }
+    } catch { tr.failed.add(next); }
+  }
+  tr.working = false;
+}
+// Переводим заранее, за полтора экрана до поста, чтобы при листании он был уже готов
+let textWatcher;
+function watchTexts() {
+  if (!prefs.translateAll) return;
+  textWatcher ||= new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => {
+    if (isIntersecting) wantText(target.dataset.tx); else tr.queue.delete(target.dataset.tx);
+  }), { root: $("#screen"), rootMargin: "1500px 0px" });
+  document.querySelectorAll("#screen .tx").forEach((el) => { textWatcher.unobserve(el); textWatcher.observe(el); });
+}

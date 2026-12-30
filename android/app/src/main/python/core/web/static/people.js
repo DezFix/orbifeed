@@ -120,7 +120,7 @@ function noticesScreen() {
     const [ic, words] = NOTICE[n.kind] || NOTICE.other;
     const to = n.post ? `data-do="open" data-id="${esc(n.post.id)}"` : n.people[0] ? `data-do="person" data-id="${esc(n.people[0].id)}"` : "disabled";
     return `<button class="notice ${n.net}" ${to}><span class="nicon">${icon(ic)}</span><span><span class="faces">${n.people.slice(0, 5).map((p) => avatarHtml(p)).join("")}</span>
-      <strong>${esc(n.text || words)}</strong><small>${ago(n.ts)}</small>${n.post?.text || n.detail ? `<small class="cut">${esc(n.post?.text || n.detail)}</small>` : ""}</span></button>`;
+      <strong>${esc(n.text || words)}</strong><small>${ago(n.ts)}</small>${n.post?.text || n.detail ? `<small class="cut">${textLabel(`${n.id}!n`, n.net, n.post?.text || n.detail, n.post?.lang)}</small>` : ""}</span></button>`;
   }).join("") + `<p class="empty">${busy ? "Загружаем уведомления" : list.length ? "" : "Новых уведомлений нет."}</p>` };
 }
 async function loadNotices() {

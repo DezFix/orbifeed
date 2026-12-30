@@ -131,9 +131,10 @@ class MainActivity : Activity() {
         val feed = from.feed
         val post = from.post
         val net = from.net
+        val round = from.round
         worker.execute {
             var count = 0
-            if (c.body.isNotEmpty()) count = try { core.callAttr("ingest", net.id, c.url, c.page, feed, post, c.body).toInt() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); 0 }
+            if (c.body.isNotEmpty()) count = try { core.callAttr("ingest", net.id, c.url, c.page, feed, post, c.body, round).toInt() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); 0 }
             val what = if (net.exact) c.url.substringBefore('?').substringAfterLast('/') else "ответ"
             Log.add(net.name, "$what, код ${c.status}, постов $count")
             if (post.isNotEmpty()) { if (count > 0) { runOnUiThread { if (from.post == post) from.got = true }; tell("thread", JSONObject().put("post", post)) }; return@execute }
@@ -147,10 +148,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refresh(feed: String, id: String) {
+    private fun refresh(feed: String, id: String, round: Long) {
         val net = nets[id] ?: return
         val state = if (!net.loggedIn()) "login" else if (!NetPage.supported()) "old" else null
-        if (state == null) return loader(net).refresh(feed)
+        if (state == null) return loader(net).refresh(feed, round)
         if (state == "login") tell("logins", logins())
         tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
     }
@@ -272,7 +273,7 @@ class MainActivity : Activity() {
             lock.enabled = p.optBoolean("lock")
             look()
         }
-        @JavascriptInterface fun refresh(feed: String, ids: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it) } }
+        @JavascriptInterface fun refresh(feed: String, ids: String) = main { val round = System.currentTimeMillis(); ids.split(",").forEach { this@MainActivity.refresh(feed, it, round) } }
         @JavascriptInterface fun more(feed: String, ids: String) = main {
             ids.split(",").forEach { id ->
                 val done = { tell("moreDone", JSONObject().put("what", feed).put("net", id)) }

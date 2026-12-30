@@ -64,7 +64,7 @@ def create_app(key):
     def feed(name):
         if name not in ("subs", "me"):
             abort(404)
-        return jsonify(store.feed(name, store.prefs().get("ranker", "local")))
+        return jsonify(store.feed(name, store.prefs().get("ranker", "local"), min(request.args.get("n", 300, type=int), 1500)))
 
     @app.get("/api/post/<post_id>")
     def post(post_id):
@@ -136,7 +136,7 @@ def create_app(key):
     return app
 
 
-def ingest(net, url, page, feed, post, body):
+def ingest(net, url, page, feed, post, body, round=0):
     """Принимает ответ страницы от оболочки. Возвращает, сколько постов удалось прочитать."""
     module = NETS[net]
     # post говорит, что открыто на скрытой странице: «x:123» пост, «x:@имя» или «x:@имя/replies» человек и его вкладка, «x:!» уведомления, «x:?p:слово» поиск, пусто — лента
@@ -156,7 +156,7 @@ def ingest(net, url, page, feed, post, body):
         name = module.feed_of(url, page, feed)
         if not name:
             return 0
-        store.add_feed(name, posts)
+        store.add_feed(name, posts, round)
     return len(posts)
 
 

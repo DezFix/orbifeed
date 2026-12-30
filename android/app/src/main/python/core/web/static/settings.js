@@ -33,7 +33,8 @@ const SETTINGS = {
     ["forget", "Забывать сайты после закрытия", true],
   ] },
   translate: { title: "Перевод", about: "На язык вашего телефона", items: [
-    ["autoTranslate", "Переводить сразу", false, "Только с языков, которые уже скачаны."],
+    ["translateAll", "Показывать всё сразу на моём языке", true, "Лента переводится сама, пока вы листаете."],
+    ["langsAny", "Скачивать языки через мобильный интернет", false, "Один язык весит 25–50 МБ. Если выключено, скачиваем только по Wi-Fi."],
   ] },
   updates: { title: "Обновления", about: "Новые версии с GitHub", items: [
     ["updates", "Проверять обновления", true, "При запуске приложение спрашивает у GitHub номер последней версии. По Wi-Fi скачивает её само, ставите вы. О вас ничего не передаётся, но GitHub видит IP-адрес."],
@@ -45,7 +46,7 @@ const SETTINGS = {
     ["motion", "Анимации", true, "Если в телефоне включено уменьшение движения, анимации отключатся сами."],
   ] },
 };
-const DEFAULTS = { welcomed: false, mutedUsers: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
+const DEFAULTS = { welcomed: false, mutedUsers: [], keepLangs: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
 let prefs = { ...DEFAULTS, ...window.BOOT.prefs };
 let prefsTimer;
 function setPref(key, value) {
