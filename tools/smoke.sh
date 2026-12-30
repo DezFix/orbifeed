@@ -5,6 +5,9 @@ fail=0
 shot() { adb exec-out screencap -p > "shots/$1.png"; }
 tap() { python3 tools/tap.py "$@" || fail=1; sleep "${WAIT:-2}"; }
 adb install -r one-feed.apk || exit 1
+# Окна о зависании самого эмулятора не должны закрывать экран
+adb shell settings put global hide_error_dialogs 1
+sleep 20
 adb logcat -c
 adb shell am start -W -n io.github.dezfix.onefeed/.MainActivity
 for i in $(seq 60); do
@@ -20,7 +23,8 @@ tap "Закрыть"
 tap "Войти позже"; shot 5-feed
 tap "Настройки"; shot 6-settings
 adb logcat -d > shots/full.txt
-grep -E "onefeed|python|AndroidRuntime|chromium" shots/full.txt | tail -60
+grep -E "onefeed *:|python.std|FATAL|chromium.*ERROR" shots/full.txt | tail -40
 [ -n "$ready" ] || { echo "Экраны не открылись"; fail=1; }
 grep -q "FATAL EXCEPTION" shots/full.txt && { echo "Приложение упало"; fail=1; }
+grep -q "ANR in io.github.dezfix" shots/full.txt && { echo "Приложение зависло"; fail=1; }
 exit $fail
