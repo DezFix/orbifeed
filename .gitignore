@@ -1,0 +1,10 @@
+__pycache__/
+.venv/
+.gradle/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore
+.env
+cookies*.json
