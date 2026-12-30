@@ -1,8 +1,8 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
 const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
-  lists: { subs: [], me: [] }, saved: [], thread: null, busy: {}, trouble: {}, fetched: {}, moreAt: 0, update: { state: "", version: "", percent: 0 }, updateAsked: false };
+  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, fetched: {}, moreAt: 0, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const current = () => state.stack.at(-1);
-const remember = (list) => { list.forEach((p) => state.posts.set(p.id, p)); return list; };
+const remember = (list) => { list.forEach((p) => p && state.posts.set(p.id, p)); return list; };
 
 function toast(text) {
   $("#toast").textContent = text;
@@ -29,7 +29,8 @@ const active = () => NET_IDS.filter((n) => state.on[n] && prefs[`show_${n}`]);
 
 function visible(list) {
   const muted = prefs.muted.toLowerCase().split(",").map((w) => w.trim()).filter(Boolean);
-  return list.filter((p) => prefs[`show_${p.net}`] && (prefs.reposts || !p.by) &&
+  return list.filter((p) => prefs[`show_${p.net}`] && (prefs.reposts || !p.by) && (prefs.replies || !p.is_reply || state.feed !== "subs") &&
+    !prefs.mutedUsers.includes(personId(p).toLowerCase()) &&
     !muted.some((w) => `${p.text} ${p.quote?.text || ""}`.toLowerCase().includes(w)));
 }
 
@@ -72,9 +73,9 @@ const screens = {
     return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}</div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
       active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</p>` };
   },
-  notices: () => ({ title: "Уведомления", html: `<p class="note">Пока уведомления открываются на странице самой сети.</p>` + NET_IDS.map((n) => state.on[n]
-    ? rowHtml(`data-do="page" data-net="${n}" data-page="notices"`, `Уведомления ${esc(NETS[n].name)}`, "Откроются внутри приложения")
-    : rowHtml(`data-do="login" data-net="${n}"`, `Войти в ${esc(NETS[n].name)}`, "Нужен вход в аккаунт")).join("") }),
+  notices: noticesScreen,
+  person: personScreen,
+  search: searchScreen,
   saved: () => ({ title: "Сохранённое", html: state.saved.map((p) => postHtml(p)).join("") ||
     emptyHtml("Нажмите на закладку под постом, и он появится здесь. Список хранится только на телефоне.") }),
   settings: () => ({ title: "Настройки", html:
@@ -91,21 +92,25 @@ const screens = {
   report: () => ({ title: "Диагностика", html: `<p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
     <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div>` }),
   storage: () => ({ title: "Данные на телефоне", html: [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
-    ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
+    ["dropLangs", "Скачанные языки", "Для перевода их придётся скачать снова", "Удалить"], ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
     `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") }),
   section: (key) => ({ title: SETTINGS[key].title, html: SETTINGS[key].items.map(([k, label, , hint, opts]) => {
     const small = hint ? `<small>${hint}</small>` : "";
     if (opts === "text") return `<label class="setting tall"><strong>${label}</strong>${small}<input data-pref="${k}" value="${esc(prefs[k])}"></label>`;
+    if (opts === "langs") return `<label class="setting tall"><strong>${label}</strong>${small}<select data-pref="${k}">${Object.entries(LANGS).map(([v, t]) => `<option value="${v}" ${prefs[k] === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
     if (opts) return `<div class="setting tall"><strong id="l-${k}">${label}</strong>${small}<div class="choice" role="group" aria-labelledby="l-${k}">${Object.entries(opts).map(([v, t]) =>
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
   }).join("") + (key === "updates" ? updateRow() : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
   post: (id) => {
-    const t = state.thread?.post?.id === id ? state.thread : { post: state.posts.get(id), comments: [], loading: true };
-    return { title: "Пост", html: postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + t.comments.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
-      <div class="by"><strong>${esc(p.name)}</strong><span class="time">${ago(p.ts)}</span></div>${textHtml(p.text)}${mediaHtml(p.media)}${extrasHtml(p)}${actsHtml(p)}</div>`).join("") +
-      (t.loading ? emptyHtml("Загружаем комментарии") : t.comments.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. Откройте пост в ${esc(NETS[t.post.net].name)}.` : "Пока никто не ответил.")) +
-      `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить в ${esc(NETS[t.post.net].name)}</button></div>` };
+    const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
+    const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
+    if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
+    const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
+    return { title: "Пост", html: before.map((p) => postHtml(p)).join("") + postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
+      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${textBlock(p.id, p.net, p.text, p.lang)}${mediaHtml(p)}${extrasHtml(p)}${actsHtml(p)}</div>`).join("") +
+      (busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
+      `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` };
   },
 };
 
@@ -116,7 +121,7 @@ function patchList(list) {
   const anchor = screen.scrollTop > 60 ? [...box.children].find((el) => el.getBoundingClientRect().bottom > barTop) : null;
   const before = anchor?.getBoundingClientRect().top;
   const old = new Map([...box.children].map((el) => [el.dataset.post, el]));
-  let place = box.firstElementChild;
+  let place = box.firstElementChild, passed = false;
   for (const p of list) {
     const why = state.feed === "me" && prefs.why ? p.why || `Из рекомендаций ${NETS[p.net].name}` : "";
     const { score, ...rest } = p;
@@ -128,6 +133,8 @@ function patchList(list) {
       if (el) { if (place === el) place = fresh; el.replaceWith(fresh); }
       el = fresh;
     }
+    if (anchor && !passed && !old.has(p.id) && box.children.length) state.fresh[state.feed].add(p.id);
+    if (p.id === anchor?.dataset.post) passed = true;
     old.delete(p.id);
     if (el === place) place = place.nextElementSibling; else box.insertBefore(el, place);
   }
@@ -137,14 +144,56 @@ function patchList(list) {
     if (now) screen.scrollTop += now.getBoundingClientRect().top - before;
   }
   watchVideos();
+  drawFresh();
+}
+
+// ---------- Место в ленте ----------
+// Новые посты встают сверху, а вы остаётесь там, где читали. Кнопка показывает, сколько выше непрочитанного.
+function drawFresh() {
+  const n = onFeed() ? state.fresh[state.feed].size : 0;
+  $("#fresh").hidden = !n;
+  if (n) $("#fresh").innerHTML = `${icon("up")}<span>Новых: ${n}</span>`;
+}
+function firstVisible() {
+  const top = $("#screen").getBoundingClientRect().top;
+  return [...($("#list")?.children || [])].find((el) => el.getBoundingClientRect().bottom > top + 1);
+}
+function readPlace() {
+  const el = firstVisible(), fresh = state.fresh[state.feed];
+  if (!el) return;
+  if (fresh.size) { for (let x = el; x; x = x.nextElementSibling) fresh.delete(x.dataset.post); drawFresh(); }
+  const place = $("#screen").scrollTop < 60 ? null : { id: el.dataset.post, dy: Math.round(el.getBoundingClientRect().top - $("#screen").getBoundingClientRect().top) };
+  if (JSON.stringify(place) !== JSON.stringify(prefs.places[state.feed] ?? null)) setPref("places", { ...prefs.places, [state.feed]: place });
+}
+// Один раз после запуска возвращаемся туда, где остановились в прошлый раз
+function restorePlace(feed) {
+  if (state.placed[feed]) return;
+  state.placed[feed] = true;
+  const place = prefs.keepPlace && prefs.places[feed];
+  const el = place && $(`#list [data-post="${CSS.escape(place.id)}"]`);
+  if (el) $("#screen").scrollTop += el.getBoundingClientRect().top - $("#screen").getBoundingClientRect().top - place.dy;
 }
 
 const videoWatcher = new IntersectionObserver((entries) => entries.forEach(({ target: v, intersectionRatio: r }) => {
   const auto = v.dataset.kind === "gif" ? prefs.gifs : prefs.autoplay;
   if (r < 0.2) v.pause();
-  else if (r >= 0.6 && auto && v.paused && !v.dataset.touched) { v.muted = true; v.play().catch(() => {}); }
+  else if (r >= 0.6 && auto && v.paused && !view.open) {
+    // Одновременно играет только одно видео, гифкам это не мешает
+    if (v.dataset.kind !== "gif") document.querySelectorAll("#screen video[data-kind=video]").forEach((x) => { if (x !== v) x.pause(); });
+    v.muted = true;
+    v.play().catch(() => {});
+  }
 }), { threshold: [0, 0.2, 0.6] });
-const watchVideos = () => document.querySelectorAll("#screen video").forEach((v) => videoWatcher.observe(v));
+const watchVideos = () => {
+  document.querySelectorAll("#screen video").forEach((v) => {
+    if (v.dataset.seen) return;
+    v.dataset.seen = "1";
+    v.addEventListener("play", () => v.parentElement.classList.add("playing"));
+    v.addEventListener("pause", () => v.parentElement.classList.remove("playing"));
+    videoWatcher.observe(v);
+  });
+  watchTexts();
+};
 
 function applyLook() {
   Object.assign($("#phone").dataset, { theme: prefs.theme, size: prefs.size });
@@ -163,7 +212,7 @@ function render(keepScroll = true) {
   $("#bar").innerHTML = s.title ? `${back}<h1>${s.title}</h1>`
     : `<div class="tabs" role="group" aria-label="Лента" data-on="${state.feed}"><span class="thumb"></span>${[["subs", "Подписки"], ["me", "Для меня"]].map(([k, t]) =>
       `<button data-do="feed" data-to="${k}" aria-pressed="${state.feed === k}">${t}</button>`).join("")}</div>
-      <button class="iconbtn refresh ${Object.values(state.busy).some(Boolean) ? "busy" : ""}" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`;
+      <button class="iconbtn refresh" data-do="search" aria-label="Поиск">${icon("search")}</button><button class="iconbtn refresh ${Object.values(state.busy).some(Boolean) ? "busy" : ""}" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`;
   if (s.list && same) {
     const fresh = document.createRange().createContextualFragment(s.html);
     $("#alerts").replaceWith(fresh.querySelector("#alerts"));
@@ -175,6 +224,7 @@ function render(keepScroll = true) {
     if (s.list) patchList(s.list); else watchVideos();
     screen.scrollTop = keepScroll ? state.scroll[key] || 0 : 0;
   }
+  drawFresh();
   $("#nav").hidden = !!route;
   $("#nav").style.setProperty("--i", TABS.findIndex((t) => t[0] === state.tab));
   document.querySelectorAll("#nav button").forEach((b) =>
@@ -185,7 +235,7 @@ const onFeed = () => state.tab === "feed" && !current();
 // ---------- Загрузка ----------
 async function loadFeed(feed) {
   state.lists[feed] = remember(await api(`feed/${feed}`));
-  if (onFeed() && state.feed === feed) render();
+  if (onFeed() && state.feed === feed) { render(); if (state.lists[feed].length) restorePlace(feed); }
 }
 function refresh(force = false) {
   const nets = active();
@@ -195,12 +245,17 @@ function refresh(force = false) {
   Native.refresh(state.feed, nets.join(","));
   if (onFeed()) render();
 }
-async function loadThread(id, loading, failed = false) {
+async function loadThread(id, failed = false) {
   const t = await api(`post/${encodeURIComponent(id)}`);
   remember([t.post, ...t.comments]);
   if (current()?.name !== "post" || current().arg !== id) return;
-  state.thread = { ...t, loading, failed };
+  state.thread = { ...t, id, failed };
   render();
+}
+// Что бы ни прочитала оболочка в скрытом окне, обновляем нужный экран
+function loadAny(what, failed) {
+  const kind = what.split(":")[1][0];
+  return kind === "@" ? loadPerson(what, failed) : kind === "!" ? loadNotices() : kind === "?" ? loadFound() : loadThread(what, failed);
 }
 
 // Сообщения от оболочки
@@ -213,23 +268,27 @@ const events = {
     if (onFeed()) render();
   },
   update: (u) => { state.update = u; if (onFeed() || current()?.arg === "updates") render(); },
-  thread: ({ post }) => loadThread(post, false),
-  threadDone: ({ post, ok }) => loadThread(post, false, !ok),
+  thread: ({ post }) => loadAny(post, false),
+  threadDone: ({ post, ok }) => { visiting.delete(post); return loadAny(post, !ok); },
   logins: (on) => {
     const added = NET_IDS.some((n) => on[n] && !state.on[n]);
     state.on = on;
     if (!$("#welcome").hidden) showWelcome(welcomeStep, false); else render();
     if (added) refresh(true);
   },
-  liked: ({ id, on, ok }) => {
-    if (ok) return;
-    mark(id, !on);
-    toast("Лайк не прошёл. Откройте пост в самой сети.");
+  acted: (r) => {
+    if (r.kind === "send") return sent(r);
+    if (r.ok) return;
+    ({ like: mark, repost: markRepost, follow: setFollow })[r.kind](r.id, !r.on);
+    const name = NETS[r.id.split(":")[0]].name, what = { like: "Лайк", repost: "Репост", follow: "Подписка" }[r.kind];
+    toast(r.clicked ? `${name} не подтвердил действие «${what}». Проверьте позже.` : `${name}: действие «${what}» не прошло, попробуйте ещё раз`);
   },
+  savedFile: ({ ok }) => toast(ok ? "Сохраняем в «Загрузки»" : "Не получилось сохранить файл"),
 };
 window.onNative = (name, data) => events[name]?.(data);
 // Кнопка «Назад» на телефоне. false — приложение можно свернуть.
 window.onBack = () => {
+  if (view.open) { closeViewer(); return true; }
   if (!$("#welcome").hidden) { if (!welcomeStep) return false; showWelcome(welcomeStep - 1); return true; }
   if (!$("#sheet").hidden) { closeSheet(); return true; }
   if (current()) { actions.back(); return true; }
@@ -239,16 +298,15 @@ window.onBack = () => {
 
 // ---------- Выезжающее окно ----------
 let lastFocus = null;
-function openSheet(html, full = false) {
+function openSheet(html) {
   if ($("#sheet").hidden) lastFocus = document.activeElement;
   for (const s of ["#sheet", "#shade"]) $(s).getAnimations().forEach((a) => a.cancel());
-  $("#sheet").className = full ? "full" : "";
   $("#sheet").innerHTML = html;
   $("#sheet").hidden = $("#shade").hidden = false;
   setInert(true);
   anim($("#sheet"), [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
   anim($("#shade"), [{ opacity: 0 }, { opacity: 1 }], 200);
-  $("#sheet").querySelector("textarea, button")?.focus();
+  ($("#sheet textarea") || $("#sheet button"))?.focus();
 }
 function closeSheet() {
   setInert(false);
@@ -258,32 +316,40 @@ function closeSheet() {
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
 }
 const sheetHead = (t) => `<div class="sheethead"><h2>${t}</h2><button class="iconbtn" data-do="close" aria-label="Закрыть">${icon("close")}</button></div>`;
-function checkDraft() {
-  const len = [...$("#draft").value].length;
-  NET_IDS.forEach((n) => {
-    const over = len > NETS[n].limit;
-    $(`#count-${n}`).textContent = !state.on[n] ? "нужен вход" : over ? `Лишних символов: ${len - NETS[n].limit}` : `${len} из ${NETS[n].limit}`;
-    $(`#send-${n}`).disabled = !state.on[n] || !$("#draft").value.trim() || over;
-  });
-}
 
 // ---------- Действия ----------
 const go = (name, arg) => { state.stack.push({ name, arg }); render(false); slide(1); $("#screen").focus(); };
+const copies = (id) => new Set([state.posts.get(id), ...state.lists.subs, ...state.lists.me, ...state.saved, state.thread?.post, ...(state.thread?.comments || []),
+  ...(state.person?.posts || []), ...search.posts].filter((p) => p?.id === id));
 function mark(id, on) {
-  for (const p of new Set([state.posts.get(id), ...state.lists.subs, ...state.lists.me, ...state.saved, state.thread?.post, ...(state.thread?.comments || [])]))
-    if (p?.id === id && p.liked !== on) { p.liked = on; p.likes = Math.max(0, p.likes + (on ? 1 : -1)); }
+  for (const p of copies(id)) if (p.liked !== on) { p.liked = on; p.likes = Math.max(0, p.likes + (on ? 1 : -1)); }
   api("liked", { id, on });
+  redrawActs(id);
+}
+function markRepost(id, on) {
+  for (const p of copies(id)) if (p.reposted !== on) { p.reposted = on; p.reposts = Math.max(0, p.reposts + (on ? 1 : -1)); }
+  api("reposted", { id, on });
   redrawActs(id);
 }
 function redrawActs(id) {
   document.querySelectorAll(`[data-acts="${CSS.escape(id)}"]`).forEach((el) => { el.outerHTML = actsHtml(state.posts.get(id)); });
 }
 const actions = {
+  ...viewerActions,
+  ...peopleActions,
+  translate: (d) => translateId(d.id),
+  getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
+  dropLangs: async () => { await fetch("/api/langs", { method: "DELETE" }); resetEngine(); changeLang(); toast("Скачанные языки удалены"); },
+  fresh: () => { state.fresh[state.feed].clear(); drawFresh(); $("#screen").scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" }); },
   tab: async (d) => {
     const dir = Math.sign(TABS.findIndex((t) => t[0] === d.to) - TABS.findIndex((t) => t[0] === state.tab));
     if (!dir && d.to === "feed") { $("#screen").scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" }); return; }
     if (d.to === "saved") state.saved = remember(await api("saved"));
     state.tab = d.to; render(); slide(dir);
+    if (d.to === "notices") {
+      if (Date.now() - state.noticesAt > 60e3) { state.noticesAt = Date.now(); NET_IDS.filter((n) => state.on[n] && NETS[n].own_notices).forEach((n) => visit(`${n}:!`)); }
+      loadNotices();
+    }
     anim($(`#nav [data-to="${d.to}"] .icon`), [{ transform: "scale(.7)" }, { transform: "scale(1.18)" }, { transform: "none" }], 320);
   },
   feed: (d) => {
@@ -297,13 +363,20 @@ const actions = {
   },
   refresh: () => refresh(true),
   go: (d) => go(d.to, d.arg),
-  back: () => { state.stack.pop(); render(); slide(-1); },
+  back: () => {
+    state.stack.pop(); render(); slide(-1);
+    const route = current();
+    if (route?.name === "post") loadThread(route.arg);
+    if (route?.name === "person") loadPerson(route.arg);
+  },
+  again: () => { visit(current().arg, state.posts.get(current().arg)?.url); render(); },
   open: (d) => {
     if (current()?.name === "post" && current().arg === d.id) return;
+    if (!$("#sheet").hidden) closeSheet();
     state.thread = null;
+    visit(d.id, d.url || "");
     go("post", d.id);
-    loadThread(d.id, true);
-    Native.openPost(d.id);
+    loadThread(d.id);
   },
   like: (d) => {
     const p = state.posts.get(d.id), on = !p.liked;
@@ -311,33 +384,47 @@ const actions = {
     mark(d.id, on);
     refocus(`[data-acts="${CSS.escape(d.id)}"] .like`);
     if (on) anim($(`[data-acts="${CSS.escape(d.id)}"] .like .icon`), [{ transform: "scale(.6)" }, { transform: "scale(1.35)" }, { transform: "none" }], 340);
-    Native.like(d.id, on);
+    Native.act("like", d.id, on);
   },
+  repost: (d) => {
+    const p = state.posts.get(d.id);
+    if (!state.on[p.net]) return toast(`Сначала войдите в ${NETS[p.net].name}`);
+    openSheet(sheetHead(p.reposted ? "Убрать репост?" : "Сделать репост?") + `<p class="meta">${esc(p.name)}: ${esc(p.text.slice(0, 140))}</p>
+      <button class="primary wide" data-do="repostNow" data-id="${esc(d.id)}">${p.reposted ? "Убрать репост" : `Репост в ${esc(NETS[p.net].name)}`}</button>`);
+  },
+  repostNow: (d) => { const on = !state.posts.get(d.id).reposted; closeSheet(); markRepost(d.id, on); Native.act("repost", d.id, on); },
+  more: (d) => {
+    const p = state.posts.get(d.id), id = esc(d.id), who = personId(p), t = TEXTS.get(d.id);
+    const line = (attrs, ic, text) => `<button class="line" ${attrs}>${icon(ic)}<span>${text}</span></button>`;
+    openSheet(sheetHead("Пост") + line(`data-do="share" data-url="${esc(p.url)}"`, "out", "Поделиться ссылкой") + line(`data-do="copyLink" data-url="${esc(p.url)}"`, "copy", "Скопировать ссылку") +
+      (t && isForeign(t) ? line(`data-do="menuTranslate" data-id="${id}"`, "translate", tr.shown.has(d.id) ? "Показать оригинал" : "Перевести") : "") +
+      line(`data-do="person" data-id="${esc(who)}"`, "person", `Страница: ${esc(p.name)}`) +
+      line(`data-do="mute" data-id="${esc(who)}"`, "close", prefs.mutedUsers.includes(who.toLowerCase()) ? "Вернуть автора в ленту" : "Скрыть автора из ленты") +
+      line(`data-do="original" data-id="${id}"`, "next", `Открыть на сайте ${esc(NETS[p.net].name)}`));
+  },
+  share: (d) => { closeSheet(); Native.share(d.url); },
+  copyLink: (d) => { closeSheet(); Native.copy(d.url); toast("Ссылка скопирована"); },
+  menuTranslate: (d) => { closeSheet(); translateId(d.id); },
   save: async (d) => {
     const p = state.posts.get(d.id), on = !p.saved;
     await api("save", { id: d.id, on });
-    for (const q of [p, ...state.lists.subs, ...state.lists.me, state.thread?.post]) if (q?.id === d.id) q.saved = on;
+    for (const q of copies(d.id)) q.saved = on;
     redrawActs(d.id);
     refocus(`[data-acts="${CSS.escape(d.id)}"] .save`);
     toast(on ? "Сохранено на телефоне" : "Убрано из сохранённого");
   },
-  original: (d) => Native.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
-  answer: (d) => Native.reply(d.id),
-  link: (d) => Native.open(d.url),
+  original: (d) => closeSheet() || Native.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
+  link: (d) => {
+    const own = inApp(d.url);
+    if (own?.post) return actions.open({ id: own.post, url: d.url });
+    if (own?.person) return actions.person({ id: own.person });
+    Native.open(d.url);
+  },
   update: () => { state.updateAsked = true; Native.installUpdate(); },
   checkUpdate: () => Native.checkUpdate(),
   copy: () => { Native.copy(Native.report()); toast("Скопировано"); },
   page: (d) => Native.page(d.net, d.page),
-  photo: (d) => openSheet(`<button class="iconbtn viewclose" data-do="close" aria-label="Закрыть">${icon("close")}</button><div class="view"><img src="${esc(d.url)}" alt="${esc(d.alt)}"></div>
-    ${d.alt ? `<p>${esc(d.alt)}</p>` : ""}`, true),
   close: closeSheet,
-  compose: () => {
-    openSheet(sheetHead("Новый пост") + `<textarea id="draft" rows="5" placeholder="Что нового?" aria-label="Текст поста"></textarea>` + NET_IDS.map((n) =>
-      `<div class="send ${n}"><small id="count-${n}"></small><button class="primary" id="send-${n}" data-do="publish" data-net="${n}">Открыть в ${esc(NETS[n].name)}</button></div>`).join("") +
-      `<p class="note">Откроется страница сети с готовым текстом. Опубликуете вы сами, там же можно добавить фото.</p>`);
-    checkDraft();
-  },
-  publish: (d) => Native.publish(d.net, $("#draft").value.trim()),
   choose: (d) => {
     setPref(d.key, d.value); render();
     if (d.key === "ranker") loadAfterPrefs();
@@ -346,7 +433,7 @@ const actions = {
   login: (d) => Native.login(d.net),
   logout: async (d) => { Native.logout(d.net); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
   cache: async () => { await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
-  reset: () => { for (const k in DEFAULTS) if (k !== "welcomed") setPref(k, DEFAULTS[k]); render(); toast("Настройки сброшены"); },
+  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
   wchoose: (d) => { setPref(d.key, d.value); if (d.key === "startTab") state.feed = d.value; applyLook(); showWelcome(2, false); refocus(`#welcome [data-key="${d.key}"][data-value="${d.value}"]`); },
@@ -358,25 +445,37 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-do]");
   if (b) return actions[b.dataset.do](b.dataset);
   if (e.target.id === "shade") return closeSheet();
-  if (e.target.tagName === "VIDEO") { e.target.dataset.touched = "1"; return; }
   const post = e.target.closest("[data-post]");
-  if (post && !e.target.closest("button, .poll, video") && !String(getSelection())) actions.open({ id: post.dataset.post });
+  if (post && !e.target.closest("button, .poll") && !String(getSelection())) actions.open({ id: post.dataset.post });
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "draft") return checkDraft();
   const k = e.target.dataset.pref;
   if (!k) return;
   setPref(k, e.target.type === "checkbox" ? e.target.checked : e.target.value);
+  if (k === "lang") changeLang();
   applyLook();
 });
 // Если картинка не загрузилась, убираем её, под аватаром останется буква.
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.remove(); }, true);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.onBack(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.onBack();
+  if (e.key === "Enter" && e.target.getAttribute("role") === "link") e.target.click();
+});
+// Что догружать, когда дочитали до конца: ленту, посты человека или найденное
+function morePlace() {
+  if (onFeed()) return active().length && state.lists[state.feed].length ? [[state.feed, active().join(",")]] : null;
+  const r = current();
+  if (r?.name === "person" && state.person?.posts.length) return [[r.arg, r.arg.split(":")[0]]];
+  if (r?.name === "search" && search.text) return searchKeys().map((k) => [k, k.split(":")[0]]);
+  return null;
+}
+let placeTimer;
 $("#screen").addEventListener("scroll", () => {
-  const s = $("#screen");
-  if (!onFeed() || s.scrollTop + s.clientHeight < s.scrollHeight - 1600 || Date.now() - state.moreAt < 4000 || !active().length || !state.lists[state.feed].length) return;
+  const s = $("#screen"), key = morePlace();
+  if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) readPlace(); }, 300); }
+  if (!key || s.scrollTop + s.clientHeight < s.scrollHeight - 1600 || Date.now() - state.moreAt < 4000) return;
   state.moreAt = Date.now();
-  Native.more(state.feed, active().join(","));
+  key.forEach(([what, nets]) => Native.more(what, nets));
 }, { passive: true });
 
 Native.setPrefs(JSON.stringify(prefs));

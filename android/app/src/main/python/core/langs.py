@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import urllib.request
@@ -43,6 +44,8 @@ class Langs:
         return {"ready": {p: self.parts(p) for p in self.ready()}, "busy": dict(self.busy), "errors": dict(self.errors)}
 
     def get(self, pair):
+        if not re.fullmatch(r"[a-z_]{2,8}-[a-z_]{2,8}", pair):
+            return
         with self.lock:
             if pair in self.busy or pair in self.ready():
                 return

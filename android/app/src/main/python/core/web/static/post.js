@@ -13,17 +13,26 @@ function ago(ts) {
 }
 
 // Ссылки в тексте становятся кнопками, их открывает защищённый браузер.
-const textHtml = (t) => t ? `<p class="text">${t.split(/(https?:\/\/[^\s]+)/).map((part, i) => i % 2
-  ? `<button class="inline" data-do="link" data-url="${esc(part)}">${esc(part.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38))}</button>` : esc(part)).join("")}</p>` : "";
+// Имена с @ ведут на страницу человека, #слова в поиск.
+const inline = (attrs, text) => `<button class="inline" ${attrs}>${esc(text)}</button>`;
+const textHtml = (t, net) => t ? `<p class="text">${t.split(/(https?:\/\/[^\s]+|(?<![\w.@/])@[\w.]*\w|(?<![\p{L}\p{N}&/])#[\p{L}\p{N}_]+)/u).map((part, i) => !(i % 2) ? esc(part)
+  : part[0] === "@" ? inline(`data-do="person" data-id="${net}:${esc(part)}"`, part)
+  : part[0] === "#" ? inline(`data-do="tag" data-text="${esc(part)}"`, part)
+  : inline(`data-do="link" data-url="${esc(part)}"`, part.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38))).join("")}</p>` : "";
 
-function mediaHtml(media) {
+// В ленте только превью, всё открывается в просмотре на весь экран (viewer.js)
+function mediaHtml(p) {
+  const media = p.media;
   if (!media?.length) return "";
-  const photos = media.filter((m) => m.type === "photo");
+  MEDIA.set(p.id, { media, name: `${p.net}_${p.user}` });
+  const photos = media.filter((m) => m.type === "photo"), rest = photos.length - 4;
+  const open = (m) => `data-do="media" data-key="${esc(p.id)}" data-i="${media.indexOf(m)}"`;
   const ratio = (m) => (m.w && m.h ? `style="aspect-ratio:${Math.min(1.91, Math.max(0.8, m.w / m.h))}"` : "");
-  const grid = photos.length ? `<div class="photos n${Math.min(photos.length, 4)}" ${photos.length === 1 ? ratio(photos[0]) : ""}>${photos.map((m, i) =>
-    `<button data-do="photo" data-url="${esc(m.url)}" data-alt="${esc(m.alt)}" aria-label="Открыть фото ${i + 1}: ${esc(m.alt || "без описания")}"><img src="${esc(m.url)}" alt="" loading="lazy"></button>`).join("")}</div>` : "";
-  return grid + media.filter((m) => m.type !== "photo").map((m) => `<div class="clip" ${ratio(m)}><video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""}
-    preload="none" playsinline controls aria-label="${m.type === "gif" ? "Гифка" : "Видео"}" data-kind="${m.type}" ${m.type === "gif" ? "loop muted" : ""}></video></div>`).join("");
+  const grid = photos.length ? `<div class="photos n${Math.min(photos.length, 4)}" ${photos.length === 1 ? ratio(photos[0]) : ""}>${photos.slice(0, 4).map((m, i) =>
+    `<button ${open(m)} aria-label="Открыть фото ${i + 1}: ${esc(m.alt || "без описания")}"><img src="${esc(m.url)}" alt="" loading="lazy">${i === 3 && rest > 0 ? `<span class="rest">+${rest}</span>` : ""}</button>`).join("")}</div>` : "";
+  return grid + media.filter((m) => m.type !== "photo").map((m) => `<button class="clip" ${ratio(m)} ${open(m)} aria-label="${m.type === "gif" ? "Открыть гифку" : `Смотреть видео${m.sec ? `, ${clock(m.sec)}` : ""}`}">
+    <video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ""} preload="${m.poster ? "none" : "metadata"}" playsinline muted loop data-kind="${m.type}" tabindex="-1"></video>
+    <span class="play"></span><span class="tag">${m.type === "gif" ? "GIF" : m.sec ? clock(m.sec) : "Видео"}</span></button>`).join("");
 }
 
 function extrasHtml(p) {
@@ -32,7 +41,7 @@ function extrasHtml(p) {
   return (p.poll ? `<div class="poll">${p.poll.map((o) => {
     const pct = total ? Math.round((o.count / total) * 100) : 0;
     return `<div class="result" style="--pct:${pct}%"><span>${esc(o.label)}</span><span>${pct}%</span></div>`; }).join("")}</div>` : "") +
-    (p.quote ? `<div class="quote"><strong>${esc(p.quote.name)}</strong>${textHtml(p.quote.text)}${mediaHtml(p.quote.media)}</div>` : "") +
+    (p.quote ? `<div class="quote" role="link" tabindex="0" data-do="open" data-id="${esc(p.quote.id)}" data-url="${esc(p.quote.url)}"><strong>${esc(p.quote.name)}</strong>${textBlock(p.quote.id, p.net, p.quote.text, p.quote.lang)}${mediaHtml({ net: p.net, ...p.quote })}</div>` : "") +
     (l && (l.title || l.image) ? `<button class="linkcard" data-do="link" data-url="${esc(l.url)}">${l.image ? `<img src="${esc(l.image)}" alt="" loading="lazy">` : ""}
       <span><strong>${esc(l.title || l.host)}</strong><small>${esc(l.host)}</small></span></button>` : "");
 }
@@ -42,15 +51,18 @@ function actsHtml(p) {
     ${on === undefined ? "" : `aria-pressed="${!!on}"`}>${icon(ic)}${n === "" ? "" : `<span>${n}</span>`}</button>`;
   return `<div class="acts" data-acts="${esc(p.id)}">${b("open", "reply", "Комментарии", short(p.replies))}
     ${b("like", "like", "Нравится", prefs.counts ? short(p.likes) : "", p.liked)}
+    ${b("repost", "repost", "Репост", prefs.counts ? short(p.reposts) : "", p.reposted)}
     ${b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved)}
-    ${b("original", "out", `Открыть в ${esc(NETS[p.net].name)}`, "")}</div>`;
+    ${b("more", "more", "Ещё", "")}</div>`;
 }
 
 const avatarHtml = (p) => `<span class="ava" aria-hidden="true">${esc(initials(p.name))}${p.avatar ? `<img src="${esc(p.avatar)}" alt="" loading="lazy">` : ""}</span>`;
 
+const nameHtml = (p) => `<button class="name" data-do="person" data-id="${esc(personId(p))}"><strong>${esc(p.name)}</strong></button>`;
+
 function postHtml(p, why = "") {
-  return `<article class="post ${p.net}" data-post="${esc(p.id)}"><div class="rail">${avatarHtml(p)}</div>
+  return `<article class="post ${p.net}" data-post="${esc(p.id)}"><div class="rail"><button data-do="person" data-id="${esc(personId(p))}" aria-label="Страница: ${esc(p.name)}">${avatarHtml(p)}</button></div>
     <div class="body">${p.by ? `<p class="meta">Репост: ${esc(p.by)}</p>` : ""}${why ? `<p class="meta">${esc(why)}</p>` : ""}
-      <div class="by"><strong>${esc(p.name)}</strong><span class="net">${esc(NETS[p.net].name)}</span><span class="time">${ago(p.ts)}</span></div>
-      ${textHtml(p.text)}${mediaHtml(p.media)}${extrasHtml(p)}${actsHtml(p)}</div></article>`;
+      <div class="by">${nameHtml(p)}<span class="net">${esc(NETS[p.net].name)}</span><span class="time">${ago(p.ts)}</span></div>
+      ${textBlock(p.id, p.net, p.text, p.lang)}${mediaHtml(p)}${extrasHtml(p)}${actsHtml(p)}</div></article>`;
 }

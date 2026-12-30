@@ -11,7 +11,7 @@ class Act(val kind: String, val id: String, val on: Boolean, val url: String, va
  * Выполняет нажатия по одному в своём скрытом окне, чтобы чтение ленты и постов им не мешало.
  * Начатое нажатие никогда не повторяется: иначе пост мог бы уйти дважды.
  */
-class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit) -> NetPage, private val report: (JSONObject) -> Unit) {
+class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit) -> NetPage, private val tries: Int = 70, private val report: (JSONObject) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Act>()
     private var page: NetPage? = null
@@ -31,9 +31,13 @@ class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit
         if (act == null) { main.postDelayed(rest, 30_000); return } // лишнее окно зря занимает память
         val p = page ?: makePage { died() }.also { page = it }
         val job = p.start(act.url)
-        p.poll(job, act.call, 70) { ok ->
+        p.poll(job, act.call, tries) { ok ->
             if (ok) finish(act, ok = true, clicked = true)
-            else p.web.evaluateJavascript("!!window.__clicked") { finish(act, ok = false, clicked = it == "true") }
+            else p.web.evaluateJavascript("!!window.__clicked") {
+                // Страница ушла на другой адрес и забыла о нажатии: пост мог уйти, поэтому честно говорим «не подтверждено»
+                val moved = act.kind == "send" && p.web.url?.substringBefore("?") != act.url.substringBefore("?")
+                finish(act, ok = false, clicked = moved || it == "true")
+            }
         }
     }
 
@@ -42,6 +46,7 @@ class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit
         Log.add(net.name, "${act.kind}: ${if (ok) "выполнено" else if (clicked) "нажато, ответа нет" else "кнопка не найдена"}")
         tell(act, ok, clicked)
         page?.cancel()
+        if (act.kind == "send" && !ok) { page?.destroy(); page = null } // не оставляем на странице недописанный текст
         // Даём странице время отправить нажатие, прежде чем открыть следующую
         main.postDelayed({ if (now === act) next() }, 1_500)
     }

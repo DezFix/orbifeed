@@ -1,4 +1,5 @@
 """Проверка экранов на компьютере без Android: выдуманные посты и заглушка вместо оболочки."""
+import json
 import pathlib
 import sys
 import tempfile
@@ -20,7 +21,11 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
-  if (name === 'openPost') later('threadDone', { post: a[0], ok: true });
+  if (name === 'language') return '';
+  if (name === 'visit') later('threadDone', { post: a[0], ok: !a[0].includes('404') });
+  if (name === 'act') later('acted', { kind: a[0], id: a[1], on: a[2], ok: !window.shimFail, clicked: false });
+  if (name === 'send') later('acted', { kind: 'send', id: a[0], on: true, ok: !window.shimFail, clicked: true });
+  if (name === 'save') later('savedFile', { ok: true });
 } });</script>"""
 
 if __name__ == "__main__":
@@ -42,6 +47,27 @@ if __name__ == "__main__":
     for page in ("/following", "/for_you"):
         server.ingest("t", "", page, "", "", t_body(thread("301", "Кто встретил козу?", taken_at=int(time.time()) - 300)))
     server.ingest("x", "TweetDetail", "", "", "x:101", x_body(tweet("101", "Два часа искал ошибку https://news.example/a", when=when), reply))
+    pic = "https://upload.wikimedia.org/wikipedia/commons/thumb/{}"
+    shots = [pic.format(n) for n in ("a/a7/Camponotus_flavomarginatus_ant.jpg/960px-Camponotus_flavomarginatus_ant.jpg", "3/3a/Cat03.jpg/960px-Cat03.jpg")]
+    size = {"original_info": {"width": 960, "height": 640}, "ext_alt_text": "Описание снимка"}
+    photo = lambda i: {"type": "photo", "media_url_https": shots[i % 2], "url": "", **size}
+    clip = {"type": "video", "media_url_https": shots[1], "url": "", **size, "video_info": {"duration_millis": 5000, "variants": [
+        {"content_type": "video/mp4", "bitrate": 1, "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"}]}}
+    now = time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(time.time() - 60))
+    rich = [tweet("401", "Three photos and a video from @anna_demo #море", when=now, legacy={"lang": "en", "extended_entities": {"media": [photo(0), photo(1), photo(2), clip]}}),
+            tweet("402", "The weather is nice today, so we went for a long walk along the river.", when=now, legacy={"lang": "en", "extended_entities": {"media": [clip]}}),
+            tweet("403", "Смотрите https://x.com/anna_demo/status/404 и https://x.com/anna_demo", when=now, quoted_status_result={"result": tweet("101", "Цитата")})]
+    server.ingest("x", "HomeLatestTimeline", "", "", "", x_body(*rich))
+    human = lambda user, name, on=False: {"rest_id": user, "core": {"name": name, "screen_name": user}, "avatar": {"image_url": shots[1]}, "relationship_perspectives": {"following": on, "followed_by": True},
+                                "legacy": {"followers_count": 12800, "friends_count": 310, "description": "Фотографирую море. Пишу о прогулках и о @olga"}}
+    server.ingest("x", "UserByScreenName", "", "", "x:@marina_demo", json.dumps({"user": {"result": human("marina_demo", "Марина")}}))
+    server.ingest("x", "UserTweets", "", "", "x:@marina_demo", x_body(*rich))
+    server.ingest("x", "SearchTimeline", "", "", "x:?u:море", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}")}} for i in range(4)]))
+    server.ingest("x", "SearchTimeline", "", "", "x:?p:море", x_body(*rich))
+    server.ingest("t", "", "", "", "t:?u:море", t_body(thread("302")))
+    note = lambda i, kind, text: {"itemContent": {"id": i, "notification_icon": kind, "rich_message": {"text": text}, "timestamp_ms": str(int(time.time() * 1000) - 300000),
+        "template": {"from_users": [{"user_results": {"result": human(f"sea{n}", f"Море {n}")}} for n in range(3)], "target_objects": [{"tweet_results": {"result": rich[1]}}] if kind == "heart_icon" else []}}}
+    server.ingest("x", "NotificationsTimeline", "", "", "x:!", json.dumps({"entries": [note("n1", "heart_icon", "Море 0 и ещё двое отметили ваш пост"), note("n2", "person_icon", "Море 1 читает вас")]}))
     print(f"http://127.0.0.1:{port}/open?key=dev", flush=True)
     while True:
         time.sleep(3600)

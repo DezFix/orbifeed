@@ -49,8 +49,11 @@ class Store:
 
     def add_thread(self, parent, posts):
         main = next((p for p in posts if p["id"] == parent), None) or self.post(parent)
-        replies = [p for p in posts if p["id"] != parent and p["is_reply"]
-                   and (not main or p["ts"] >= main["ts"]) and (not main or not main["conv"] or p["conv"] == main["conv"])]
+        if main and main["conv"]:
+            # Вместе с ответами берём и посты выше по разговору, чтобы было видно, на что отвечали
+            replies = [p for p in posts if p["id"] != parent and p["conv"] == main["conv"]]
+        else:
+            replies = [p for p in posts if p["id"] != parent and p["is_reply"] and (not main or p["ts"] >= main["ts"])]
         with self.lock, self.db:
             if main:
                 self._put({k: v for k, v in main.items() if k != "saved"})

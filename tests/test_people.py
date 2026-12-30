@@ -86,3 +86,18 @@ def test_search(store):
     assert [p["key"] for p in store.found("x:?p:а")["posts"]] == ["1", "2"] and store.found("x:?p:а")["people"] == []
     server.ingest("t", "", "", "", "t:?u:а", t_body(thread("1"), thread("2")))
     assert [p["id"] for p in store.found("t:?u:а")["people"]] == ["t:@olga.demo"]
+
+
+def test_reply_shows_what_it_answers(store):
+    in_talk = lambda parent: {"in_reply_to_status_id_str": parent, "conversation_id_str": "1"}
+    root = tweet("1", when="Wed Dec 30 08:00:00 +0000 2026")
+    reply = tweet("2", when="Wed Dec 30 09:00:00 +0000 2026", legacy=in_talk("1"))
+    answer = tweet("3", when="Wed Dec 30 10:00:00 +0000 2026", legacy=in_talk("2"))
+    server.ingest("x", "TweetDetail", "", "", "x:2", x_body(root, reply, answer, tweet("9")))
+    assert [p["id"] for p in store.comments("x:2")] == ["x:1", "x:3"]
+
+
+def test_language_name_is_checked(tmp_path):
+    box = langs.Langs(str(tmp_path / "langs"))
+    box.get("../a-b")
+    assert box.state() == {"ready": {}, "busy": {}, "errors": {}}

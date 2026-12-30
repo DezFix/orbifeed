@@ -13,6 +13,8 @@ const SETTINGS = {
     ["ranker", "Порядок в «Для меня»", "local", "Приложение поднимает авторов, которых вы лайкаете и сохраняете. Подсчёт идёт на телефоне.", { local: "Приложение", net: "Соцсети" }],
     ["why", "Объяснять, почему пост в «Для меня»", true],
     ["reposts", "Показывать репосты", true],
+    ["replies", "Показывать ответы в «Подписках»", true],
+    ["keepPlace", "Открывать ленту там, где остановились", true],
     ["counts", "Показывать число лайков", true],
     ["muted", "Скрывать посты со словами", "", "Перечислите через запятую", "text"],
   ] },
@@ -29,6 +31,10 @@ const SETTINGS = {
     ["https", "Только защищённые сайты", true],
     ["forget", "Забывать сайты после закрытия", true],
   ] },
+  translate: { title: "Перевод", about: "Язык и автоматический перевод", items: [
+    ["lang", "Переводить на", "ru", "Перевод работает на телефоне. Каждый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.", "langs"],
+    ["autoTranslate", "Переводить сразу", false, "Только с языков, которые уже скачаны."],
+  ] },
   updates: { title: "Обновления", about: "Новые версии с GitHub", items: [
     ["updates", "Проверять обновления", true, "При запуске приложение спрашивает у GitHub номер последней версии. По Wi-Fi скачивает её само, ставите вы. О вас ничего не передаётся, но GitHub видит IP-адрес."],
   ] },
@@ -39,7 +45,10 @@ const SETTINGS = {
     ["motion", "Анимации", true, "Если в телефоне включено уменьшение движения, анимации отключатся сами."],
   ] },
 };
-const DEFAULTS = { welcomed: false, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
+const DEFAULTS = { welcomed: false, mutedUsers: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
+// Язык телефона, если на него умеем переводить
+const LANGS = { ru: "Русский", uk: "Українська", be: "Беларуская", en: "English", de: "Deutsch", es: "Español", fr: "Français", it: "Italiano", pl: "Polski", pt: "Português", tr: "Türkçe", bg: "Български", cs: "Čeština", ja: "日本語", ko: "한국어", zh: "中文", ar: "العربية" };
+if (LANGS[navigator.language.slice(0, 2)]) DEFAULTS.lang = navigator.language.slice(0, 2);
 let prefs = { ...DEFAULTS, ...window.BOOT.prefs };
 let prefsTimer;
 function setPref(key, value) {

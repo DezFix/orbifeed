@@ -12,16 +12,21 @@
   <div class="phone" id="phone">
     <header id="bar"></header>
     <main id="screen" tabindex="-1"></main>
+    <button id="fresh" data-do="fresh" hidden></button>
     <nav id="nav" aria-label="Разделы"></nav>
     <div id="shade" hidden></div>
     <section id="sheet" role="dialog" aria-modal="true" aria-label="Окно" hidden></section>
     <section id="welcome" role="dialog" aria-modal="true" aria-label="Приветствие" hidden></section>
+    <section id="viewer" role="dialog" aria-modal="true" aria-label="Просмотр" hidden></section>
     <div id="toast" role="status"></div>
   </div>
   <script nonce="{{ nonce }}">window.BOOT = {{ boot | tojson }};</script>
   <script src="/static/icons.js"></script>
   <script src="/static/settings.js"></script>
   <script src="/static/post.js"></script>
+  <script src="/static/translate.js"></script>
+  <script src="/static/viewer.js"></script>
+  <script src="/static/people.js"></script>
   <script src="/static/welcome.js"></script>
   <script src="/static/app.js"></script>
 </body>

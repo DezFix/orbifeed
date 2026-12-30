@@ -44,6 +44,8 @@ python3 tools/tap.py "Закрыть" || echo "Окно входа уже зак
 WAIT=20 tap "Threads"; shot 4-login-threads
 tap "Закрыть"
 tap "Войти позже"; shot 5-feed
+tap "Поиск"; shot 5a-search
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 tap "Настройки"; shot 6-settings
 tap "Браузер"
 WAIT=15 tap "Списки блокировки"; shot 7-browser
