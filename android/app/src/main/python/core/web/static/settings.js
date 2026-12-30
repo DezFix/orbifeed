@@ -32,7 +32,8 @@ const SETTINGS = {
     ["https", "Только защищённые сайты", true],
     ["forget", "Забывать сайты после закрытия", true],
   ] },
-  translate: { title: "Перевод", about: "На язык вашего телефона", items: [
+  translate: { title: "Перевод", about: "На какой язык и что переводить", items: [
+    ["lang", "На какой язык переводить", "", "", ["", "ru", "uk", "en", "de", "es", "fr", "it", "pl", "pt", "tr"]],
     ["translateAll", "Показывать всё сразу на моём языке", true, "Лента переводится сама, пока вы листаете."],
     ["langsAny", "Скачивать языки через мобильный интернет", false, "Один язык весит 25–50 МБ. Если выключено, скачиваем только по Wi-Fi."],
   ] },
@@ -40,14 +41,17 @@ const SETTINGS = {
     ["updates", "Проверять обновления", true, "При запуске приложение спрашивает у GitHub номер последней версии. По Wi-Fi скачивает её само, ставите вы. О вас ничего не передаётся, но GitHub видит IP-адрес."],
   ] },
   look: { title: "Внешний вид", about: "Тема, размер текста, анимации", items: [
-    ["theme", "Тема", "light", "", { light: "Светлая", dark: "Тёмная" }],
+    ["theme", "Тема", "auto", "", { auto: "Как в телефоне", light: "Светлая", dark: "Тёмная" }],
     ["size", "Размер текста", "m", "", { s: "Мелкий", m: "Обычный", l: "Крупный" }],
     ["compact", "Плотная лента", false],
     ["motion", "Анимации", true, "Если в телефоне включено уменьшение движения, анимации отключатся сами."],
   ] },
 };
-const DEFAULTS = { welcomed: false, mutedUsers: [], keepLangs: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
+const DEFAULTS = { welcomed: false, postTo: NET_IDS, mutedUsers: [], keepLangs: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.map((i) => [i[0], i[2]]))) };
 let prefs = { ...DEFAULTS, ...window.BOOT.prefs };
+// Тему телефона знает оболочка: сама страница её не видит
+let systemDark = !!Native.dark();
+const themeNow = () => (prefs.theme === "auto" ? (systemDark ? "dark" : "light") : prefs.theme);
 let prefsTimer;
 function setPref(key, value) {
   prefs[key] = value;

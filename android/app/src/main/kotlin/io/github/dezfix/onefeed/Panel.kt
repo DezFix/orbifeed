@@ -243,4 +243,4 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     }
 }
 
-class Prefs(val adblock: Boolean = true, val https: Boolean = true, val forget: Boolean = true, val inApp: Boolean = true, val hide: Boolean = false, val dark: Boolean = false, val updates: Boolean = false)
+class Prefs(val adblock: Boolean = true, val https: Boolean = true, val forget: Boolean = true, val inApp: Boolean = true, val hide: Boolean = false, val theme: String = "auto", val updates: Boolean = false)

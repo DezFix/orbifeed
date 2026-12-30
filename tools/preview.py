@@ -8,7 +8,7 @@ import time
 ROOT = pathlib.Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "android/app/src/main/python"), str(ROOT / "tests")]
 from core import media, server  # noqa: E402
-from samples import t_body, thread, tweet, x_body  # noqa: E402
+from samples import new_tweet, new_x_body, reply_views, t_body, thread, tweet, x_body  # noqa: E402
 
 SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: false, t: false};
 window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]);
@@ -23,6 +23,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'refresh' && a[0] === 'me') return void fetch('/fake/' + (window.fakeRound = (window.fakeRound || 2) + 1)).then(() => a[1].split(',').forEach((net) => { onNative('feed', { net, feed: 'me' }); onNative('status', { net, feed: 'me', state: 'done' }); }));
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
   if (name === 'canLock') return true;
+  if (name === 'dark') return matchMedia('(prefers-color-scheme: dark)').matches;
   if (name === 'more') a[1].split(',').forEach((net) => later('moreDone', { what: a[0], net }));
   if (name === 'language') return '';
   if (name === 'visit') later('threadDone', { post: a[0], ok: !a[0].includes('404') });
@@ -80,6 +81,14 @@ if __name__ == "__main__":
     server.ingest("x", "SearchTimeline", "", "", "x:?u:море", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}")}} for i in range(4)]))
     server.ingest("x", "SearchTimeline", "", "", "x:?p:море", x_body(*rich))
     server.ingest("t", "", "", "", "t:?u:море", t_body(thread("302")))
+    # Профиль с нового сайта X: в ленте один пост автора, остальные приходят со страницы
+    fresh = [new_tweet(str(600 + i), f"Пост номер {i} с нового сайта X", name="Анна", user="anna_demo", ms=int(time.time() - i * 86400) * 1000,
+                       media_entities2=[photo(i)] if i % 2 else []) for i in range(8)]
+    server.ingest("x", "HomeLatestTimeline", "", "", "", new_x_body(fresh[0]))
+    server.ingest("x", "UserOriginalsTimeline", "", "", "x:@anna_demo", new_x_body(*fresh))
+    # Комментарии Threads в новой форме
+    said = lambda key, text, who: thread(key, text, user=who, info={"is_reply": True, "reply_to_author": {"username": "olga.demo"}}, taken_at=int(time.time()) - 60)
+    server.ingest("t", "", "", "", "t:301", json.dumps({"data": reply_views([said("311", "Я встретил, у моста!", "boris")], [said("312", "И я, вчера вечером", "anna")])}))
     # Видео Threads идёт через ядро: проверяем этот путь на открытом ролике
     media.HOSTS = (*media.HOSTS, "interactive-examples.mdn.mozilla.net")
     server.NETS["t"].CONFIG["media_hosts"] = list(media.HOSTS)

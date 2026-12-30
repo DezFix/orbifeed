@@ -13,4 +13,4 @@ const ICONS = {
 };
 // Знак лицензии для меню: программа свободная, код открыт
 const GPL = `<svg class="gpl" viewBox="0 0 64 32" role="img" aria-label="GPL 3.0"><rect x="1" y="1" width="62" height="30" rx="8"/><path d="M17 11.500a5.500 5.500 0 1 0 0 9V16h-4M23 22V10h4a3.700 3.700 0 0 1 0 7.400h-4M35 10v12h6M46 11.500c2-2.200 6-1.500 6 1.200 0 2-1.500 3-3.500 3 2.300 0 4 1.100 4 3.200 0 3.300-4.800 4-7 1.400"/></svg>`;
-const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+const icon = (name) => `<svg class="icon i-${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;

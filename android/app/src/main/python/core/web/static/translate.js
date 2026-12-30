@@ -1,6 +1,7 @@
 // Перевод на самом телефоне. Тексты никуда не отправляются, языковые файлы скачиваются один раз.
-// Переводим на язык телефона. SOURCE: языки, у которых в файлах Mozilla общий переводчик
-const TARGET = navigator.language.slice(0, 2);
+// Переводим на язык телефона или на выбранный в настройках. SOURCE: языки, у которых в файлах Mozilla общий переводчик
+const PHONE_LANG = navigator.language.slice(0, 2);
+let TARGET = prefs.lang || PHONE_LANG;
 const SOURCE = { hr: "hbs", sr: "hbs", bs: "hbs", nn: "nb", no: "nb" };
 const OLD_CODES = { in: "id", iw: "he" }; // так языки до сих пор называет X
 const langName = (code) => { try { return new Intl.DisplayNames(["ru"], { type: "language" }).of(code); } catch { return code; } };
@@ -74,22 +75,50 @@ async function engine() {
   tr.engine = new LatencyOptimisedTranslator(options, new Local(options));
   return tr.engine;
 }
-function changeLang() { 
+function changeLang() {
+  TARGET = prefs.lang || PHONE_LANG;
   for (const s of [tr.done, tr.shown, tr.failed, tr.none, tr.ask, tr.queue]) s.clear();
   document.querySelectorAll("[data-tx]").forEach((el) => { el.innerHTML = textInner(el.dataset.tx); });
 }
 function resetEngine() { tr.engine?.delete?.(); tr.engine = null; tr.have = null; }
 
+// Ссылки, @имена и #слова переводчик портит, поэтому возвращаем на их места исходные. null: каких-то не хватает.
+function keepMarks(text, done) {
+  const find = (t) => t.split(MARKS).filter((_, i) => i % 2);
+  const left = find(text), got = find(done);
+  if (left.length !== got.length) return null;
+  const same = got.map((m) => (left.includes(m) ? left.splice(left.indexOf(m), 1)[0] : null));
+  for (const [i, m] of got.entries()) if (same[i] === null) {
+    const at = left.findIndex((x) => x[0] === m[0]);
+    if (at < 0) return null;
+    same[i] = left.splice(at, 1)[0];
+  }
+  return done.split(MARKS).map((part, i) => (i % 2 ? same[(i - 1) / 2] : part)).join("");
+}
+
 // Переводчик работает по одному тексту: новый запрос отменил бы предыдущий, поэтому выстраиваем очередь.
 function translateText(text, from, to = TARGET) {
-  const job = tr.chain.then(async () => (await (await engine()).translate({ from: SOURCE[from] || from, to, text, html: false })).target.text);
+  const run = async (part) => (await (await engine()).translate({ from: SOURCE[from] || from, to, text: part, html: false })).target.text;
+  const job = tr.chain.then(async () => {
+    const whole = keepMarks(text, await run(text));
+    if (whole !== null) return whole;
+    // Переводчик потерял ссылку, @имя или #слово: переводим куски между ними
+    let out = "";
+    for (const [i, part] of text.split(MARKS).entries()) {
+      const [, before, words, after] = part.match(/^(\s*)([^]*?)(\s*)$/);
+      out += i % 2 || !/\p{L}/u.test(words) ? part : before + await run(words) + after;
+    }
+    return out;
+  });
   tr.chain = job.catch(() => {});
   return job;
 }
 async function showTranslation(id) {
-  const t = TEXTS.get(id);
+  const t = TEXTS.get(id), to = TARGET;
   try {
-    if (!tr.done.has(id)) tr.done.set(id, await translateText(t.text, t.lang));
+    const done = tr.done.get(id) ?? await translateText(t.text, t.lang);
+    if (to !== TARGET) return;
+    tr.done.set(id, done);
     if (!isAuto(t)) tr.shown.add(id);
     redrawText(id);
   } catch { toast("Не получилось перевести этот текст"); }
@@ -148,7 +177,7 @@ async function fetchLang(lang, agreed = false) {
 }
 function langHtml() {
   const names = (list) => list.map((l) => esc(langName(l))).join(", ");
-  if (tr.getting.size) return `<p class="alert calm" role="status">Скачиваем перевод: ${[...tr.getting].map(([l, n]) => `${esc(langName(l))} ${n}%`).join(", ")}</p>`;
+  if (tr.getting.size) return `<p class="alert calm" role="status">Скачиваем языки: ${Math.round([...tr.getting.values()].reduce((a, b) => a + b, 0) / tr.getting.size)}%</p>`;
   return tr.ask.size ? `<button class="alert" data-do="getLangs">Скачать перевод через мобильный интернет: ${names([...tr.ask])}. До ${[...tr.ask].reduce((n, l) => n + pairsFor(l, TARGET).length * 25, 0)} МБ</button>` : "";
 }
 const drawLangs = () => { const el = $("#langbar"); if (el) el.innerHTML = langHtml(); };
@@ -167,23 +196,26 @@ async function wantText(id) {
   if (tr.working) return;
   tr.working = true;
   while (tr.queue.size) {
+    // Приложение свёрнуто: переводить некому, батарею бережём
+    while (document.hidden) await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+    if (!tr.queue.size) break;
     // Сначала то, что ближе к глазам
-    const far = (x) => { const b = document.querySelector(`#screen [data-tx="${CSS.escape(x)}"]`)?.getBoundingClientRect(); return b ? Math.abs(b.top - innerHeight / 3) : 1e9; };
+    const far = (x) => { const b = document.querySelector(`#screen [data-tx="${CSS.escape(x)}"]`)?.getBoundingClientRect(); return b ? Math.abs(b.top - innerHeight / 3) : 1e9; }, to = TARGET;
     const next = [...tr.queue].map((x) => [far(x), x]).sort((a, b) => a[0] - b[0])[0][1], text = TEXTS.get(next);
     tr.queue.delete(next);
     try {
       const done = await translateText(text.text, text.lang);
-      if (TEXTS.get(next) === text) { tr.done.set(next, done); redrawText(next); }
+      if (TEXTS.get(next) === text && to === TARGET) { tr.done.set(next, done); redrawText(next); }
     } catch { tr.failed.add(next); }
   }
   tr.working = false;
 }
-// Переводим заранее, за полтора экрана до поста, чтобы при листании он был уже готов
+// Переводим заранее, примерно за экран до поста, чтобы при листании он был уже готов
 let textWatcher;
 function watchTexts() {
   if (!prefs.translateAll) return;
   textWatcher ||= new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => {
     if (isIntersecting) wantText(target.dataset.tx); else tr.queue.delete(target.dataset.tx);
-  }), { root: $("#screen"), rootMargin: "1500px 0px" });
+  }), { root: $("#screen"), rootMargin: "900px 0px" });
   document.querySelectorAll("#screen .tx").forEach((el) => { textWatcher.unobserve(el); textWatcher.observe(el); });
 }

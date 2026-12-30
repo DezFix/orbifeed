@@ -8,6 +8,10 @@ const visit = (what, url = "") => {
   Native.visit(what, url);
 };
 
+// Открытое только что второй раз не загружаем: лишние обращения к сети вредят аккаунту
+const visited = new Map();
+const visitOnce = (what, url) => { if (Date.now() - (visited.get(what) || 0) > 3 * 60e3) visit(what, url); };
+
 // Ссылка на пост или человека из подключённых сетей -> их id в приложении
 function inApp(url) {
   let u;
@@ -61,7 +65,7 @@ function personScreen(what) {
         <button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button></div></div>
       <h2>${esc(p.name)}${p.verified ? `<span class="tick" role="img" aria-label="Подтверждённый аккаунт">${icon("check")}</span>` : ""}</h2>
       <small>@${esc(p.user)} в ${name}${p.follows_you ? `<span class="you">Читает вас</span>` : ""}</small>
-      ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<div class="facts">${facts.join("")}</div>` : ""}
+      ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<div class="pfacts">${facts.join("")}</div>` : ""}
       ${counts.length ? `<dl class="counts">${counts.map(([t, n]) => `<div><dd>${short(n)}</dd><dt>${t}</dt></div>`).join("")}</dl>` : ""}</div>
     <div class="ptabs ${net}" role="group" aria-label="Что показать">${tabs.map((t) => `<button data-do="personTab" data-id="${esc(t.id ? `${id}/${t.id}` : id)}" aria-pressed="${t.id === tab}">${esc(t.name)}</button>`).join("")}</div>
     ${list}<p class="empty">${busy ? "Загружаем" : known.failed && !posts.length ? `${name} не показал эту страницу. <button class="inline" data-do="retry">Повторить</button>` : page?.busy ? "Загружаем ещё" : !posts.length ? "Здесь пока пусто." : page?.end ? `Больше ${name} ничего не показал. <button class="inline" data-do="moreAgain">Проверить ещё раз</button>` : ""}</p>` };
@@ -133,43 +137,58 @@ async function loadNotices() {
 const drafts = new Map(); // "" — новый пост, иначе id поста, на который отвечаем
 const sending = new Map(); // сеть -> { key, text }
 let writing = null;
+const posted = new Map(); // сеть -> текст, который там уже опубликован
 function openWriter(replyTo = "") {
   const p = replyTo ? state.posts.get(replyTo) : null, nets = p ? [p.net] : NET_IDS;
   writing = replyTo;
   openSheet(sheetHead(p ? "Ответ" : "Новый пост") + (p ? `<p class="meta">${esc(p.name)}: ${esc(p.text.slice(0, 140))}</p>` : "") +
-    `<textarea id="draft" rows="5" placeholder="${p ? "Ваш ответ" : "Что нового?"}" aria-label="Текст">${esc(drafts.get(replyTo) || "")}</textarea>` + nets.map((n) =>
-    `<div class="send ${n}"><small id="count-${n}"></small><button class="primary" id="send-${n}" data-do="publish" data-net="${n}"></button></div>`).join("") +
-    `<p class="note">Фото пока можно добавить только на странице сети: ${nets.map((n) => `<button class="inline" data-do="site" data-net="${n}">открыть ${esc(NETS[n].name)}</button>`).join(", ")}.</p>`);
+    `<textarea id="draft" rows="5" placeholder="${p ? "Ваш ответ" : "Что нового?"}" aria-label="Текст">${esc(drafts.get(replyTo) || "")}</textarea>` + nets.map((n) => p ? `<small class="${n}" id="count-${n}"></small>` :
+    `<label class="send ${n}"><span><strong>${esc(NETS[n].name)}</strong><small id="count-${n}"></small></span><input type="checkbox" role="switch" id="to-${n}" data-target="${n}"></label>`).join("") +
+    `<button class="primary wide ${p ? p.net : ""}" id="send" data-do="publish"></button>
+    <p class="note">Фото пока можно добавить только на странице сети: ${nets.map((n) => `<button class="inline" data-do="site" data-net="${n}">открыть ${esc(NETS[n].name)}</button>`).join(", ")}.</p>`);
+  checkDraft();
+}
+const isPosted = (n, text) => !writing && posted.get(n) === text;
+// Куда уйдёт текст: в ответе это сеть самого поста, в новом посте выбранные сети, где его ещё нет
+const targets = (text) => (writing ? [writing.split(":")[0]] : NET_IDS.filter((n) => prefs.postTo.includes(n) && !isPosted(n, text))).filter((n) => state.on[n]);
+function pickTarget(net, on) {
+  setPref("postTo", NET_IDS.filter((n) => (n === net ? on : prefs.postTo.includes(n))));
   checkDraft();
 }
 function checkDraft() {
   if (!$("#draft")) return;
-  const text = $("#draft").value, len = [...text].length;
-  drafts.set(writing, text);
-  NET_IDS.forEach((n) => {
-    const button = $(`#send-${n}`);
-    if (!button) return;
-    const over = len > NETS[n].limit, busy = sending.has(n);
-    $(`#count-${n}`).textContent = !state.on[n] ? "Нужен вход" : over ? `Лишних символов: ${len - NETS[n].limit}` : `${len} из ${NETS[n].limit}`;
-    button.textContent = busy ? "Отправляем" : `${writing ? "Ответить" : "Опубликовать"} в ${NETS[n].name}`;
-    button.disabled = !state.on[n] || !text.trim() || over || busy;
-  });
+  const value = $("#draft").value, text = value.trim(), len = [...value].length, to = targets(text);
+  drafts.set(writing, value);
+  for (const n of writing ? to : NET_IDS) {
+    const over = len - NETS[n].limit;
+    $(`#count-${n}`).textContent = !state.on[n] ? "Нужен вход" : sending.has(n) ? "Отправляем" : text && isPosted(n, text) ? "Уже опубликовано" : over > 0 ? `Лишних символов: ${over}` : `${len} из ${NETS[n].limit}`;
+    const box = $(`#to-${n}`);
+    if (box) { box.disabled = !state.on[n] || sending.has(n) || !!text && isPosted(n, text); box.checked = state.on[n] && prefs.postTo.includes(n); }
+  }
+  const busy = to.some((n) => sending.has(n)), names = to.map((n) => NETS[n].name).join(" и ");
+  $("#send").textContent = busy ? "Отправляем" : writing ? `Ответить в ${NETS[writing.split(":")[0]].name}` : names ? `Опубликовать в ${names}` : "Опубликовать";
+  $("#send").disabled = !text || !to.length || busy || to.some((n) => len > NETS[n].limit);
 }
-function sent({ id: net, ok, clicked }) {
+function sent({ id: net, ok, clicked, paused }) {
   const job = sending.get(net), name = NETS[net].name;
   sending.delete(net);
   if (!job) return;
   if (ok) {
     toast(job.key ? `Ответ отправлен в ${name}` : `Опубликовано в ${name}`);
-    if (drafts.get(job.key) === job.text && ![...sending.values()].some((s) => s.key === job.key)) {
-      // При публикации в обе сети текст остаётся в окне, пока его не закроют
-      if (job.key) { drafts.delete(job.key); if ($("#draft") && writing === job.key) closeSheet(); }
+    if (!job.key) posted.set(net, job.text);
+    // Черновик больше не нужен, когда текст ушёл во все выбранные сети. Если где-то не вышло, он остаётся
+    const waiting = !job.key && job.nets.some((n) => posted.get(n) !== job.text);
+    if (!waiting && (drafts.get(job.key) || "").trim() === job.text) {
+      drafts.delete(job.key);
+      if (!job.key) posted.clear();
+      if ($("#draft") && writing === job.key) return closeSheet(), again(job);
     }
-    if (job.key && current()?.arg === job.key) { visit(job.key); }
-  } else toast(clicked ? `${name} не подтвердил отправку. Проверьте свой профиль, прежде чем повторять.` : `Не получилось отправить в ${name}. Текст сохранён, попробуйте ещё раз.`);
-  if (ok && !job.key) { job.done = true; const b = $(`#send-${net}`); if (b) { checkDraft(); b.textContent = `Опубликовано в ${name}`; b.disabled = true; return; } }
+    again(job);
+  } else toast(paused && stopped(net) ? `${stopText(net)}. Текст сохранён` : clicked ? `${name} не подтвердил отправку. Проверьте свой профиль, прежде чем повторять.` : `Не получилось отправить в ${name}. Текст сохранён, попробуйте ещё раз.`);
   checkDraft();
 }
+// Ответ отправлен: перечитываем комментарии
+const again = (job) => { if (job.key && current()?.arg === job.key) visit(job.key); };
 
 const peopleActions = {
   tag: (d) => { search.kind = "p"; go("search"); runSearch(d.text); $("#q").value = d.text; },
@@ -178,7 +197,7 @@ const peopleActions = {
     if (!$("#sheet").hidden) closeSheet();
     state.person = null;
     paging.delete(d.id);
-    visit(d.id);
+    visitOnce(d.id);
     go("person", d.id);
     loadPerson(d.id);
   },
@@ -188,7 +207,7 @@ const peopleActions = {
     state.scroll[`person:${d.id}`] = Math.min(s.scrollTop, edge); // шапка остаётся там же, список начинается сверху
     current().arg = d.id;
     paging.delete(d.id);
-    visit(d.id);
+    visitOnce(d.id);
     render();
     refocus(`.ptabs [data-id="${CSS.escape(d.id)}"]`);
     loadPerson(d.id);
@@ -222,12 +241,12 @@ const peopleActions = {
   findKind: (d) => { const text = $("#q").value.trim(); search.kind = d.kind; search.text = ""; render(); $("#q").value = text; if (text) runSearch(text); },
   compose: () => openWriter(),
   answer: (d) => openWriter(d.id),
-  publish: (d) => {
-    const text = $("#draft").value.trim();
-    drafts.set(writing, text);
-    sending.set(d.net, { key: writing, text });
+  publish: () => {
+    const text = $("#draft").value.trim(), nets = targets(text), key = writing;
+    drafts.set(key, $("#draft").value);
+    nets.forEach((n) => sending.set(n, { key, text, nets }));
     checkDraft();
-    Native.send(d.net, text, writing);
+    nets.forEach((n) => Native.send(n, text, key));
   },
   site: (d) => { const text = $("#draft").value.trim(); if (writing) Native.reply(writing); else Native.publish(d.net, text); },
 };

@@ -20,12 +20,14 @@ class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit
 
     fun add(act: Act) {
         if (!net.loggedIn() || !NetPage.supported()) return tell(act, ok = false, clicked = false)
+        if (net.limits.blocked()) return tell(act, ok = false, clicked = false)
         queue.addLast(act)
         if (now == null) next()
     }
 
     private fun next() {
         main.removeCallbacks(rest)
+        if (net.limits.blocked()) while (queue.isNotEmpty()) tell(queue.removeFirst(), ok = false, clicked = false)
         val act = queue.removeFirstOrNull()
         now = act
         if (act == null) { main.postDelayed(rest, 30_000); return } // лишнее окно зря занимает память
@@ -57,7 +59,7 @@ class Actor(private val net: Net, private val makePage: (died: (NetPage) -> Unit
     }
 
     private fun tell(act: Act, ok: Boolean, clicked: Boolean) =
-        report(JSONObject().put("kind", act.kind).put("id", act.id).put("on", act.on).put("ok", ok).put("clicked", clicked))
+        report(JSONObject().put("kind", act.kind).put("id", act.id).put("on", act.on).put("ok", ok).put("clicked", clicked).put("paused", !ok && !clicked && net.limits.blocked()))
 
     fun close() {
         main.removeCallbacksAndMessages(null)

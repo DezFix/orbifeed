@@ -2,11 +2,13 @@
 (() => {
   if (window.top !== window || window.__feed) return;
   window.__feed = true;
-  const WANT = new RegExp(__CAPTURE__), MARKERS = __MARKER__, EXACT = __EXACT__;
+  const WANT = new RegExp(__CAPTURE__), MARKERS = __MARKER__, EXACT = __EXACT__, STOPS = __STOPS__;
+  // Сеть отказала самому аккаунту: в ответе есть errors с известным кодом
+  const stopOf = (body) => !!body && body.includes('"errors"') && [...body.matchAll(/"code":\s*(\d+)/g)].map((m) => STOPS[m[1]]).find(Boolean) || "";
   const send = (url, status, body) => {
-    const useful = !!body && MARKERS.some((m) => body.includes(m));
+    const useful = !!body && MARKERS.some((m) => body.includes(m)), stop = useful ? "" : stopOf(body);
     // Без постов сообщаем только сам факт ответа: пустая лента и ошибка — тоже результат
-    if (useful || (url !== "embedded" && (EXACT || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, page: location.href, body: useful ? body : "" }));
+    if (useful || (url !== "embedded" && (EXACT || stop || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, stop, page: location.href, body: useful ? body : "" }));
   };
   const realFetch = window.fetch;
   window.fetch = async function (...args) {

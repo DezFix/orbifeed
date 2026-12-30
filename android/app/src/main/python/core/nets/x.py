@@ -1,5 +1,10 @@
-"""X: описание сети и разбор ответов, которые получает её страница."""
+"""X: описание сети и разбор ответов, которые получает её страница.
+
+У X два сайта: прежний и новый (декабрь 2026). Новый зовёт запросы иначе и кладёт текст, время и счётчики рядом с legacy, а не внутрь.
+Какой из них откроется, решает сам X, поэтому разбор понимает оба.
+"""
 import html
+import re
 from datetime import datetime
 
 from .base import answered, as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
@@ -18,16 +23,19 @@ CONFIG = {
     "profile": "https://x.com/{user}",
     # Вкладки на странице человека: конец адреса настоящей страницы. flag — показывать, только если это есть у человека
     "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/with_replies", "flag": ""},
-             {"id": "highlights", "name": "Лучшее", "path": "/highlights", "flag": "highlights"}, {"id": "media", "name": "Медиа", "path": "/media", "flag": ""}],
+             {"id": "highlights", "name": "Лучшее", "path": "/highlights", "flag": "highlights"}, {"id": "media", "name": "Медиа", "path": "/media", "flag": ""},
+             {"id": "reposts", "name": "Репосты", "path": "/reposts", "flag": ""}],
     "search": {"p": "https://x.com/search?q={text}&f=top", "u": "https://x.com/search?q={text}&f=user"},
     # Адреса, которые приложение открывает у себя: пост и человек
     "post_link": r"^/[^/]+/status/(\d+)",
     "person_link": r"^/(?!(?:home|explore|search|notifications|messages|settings|i|intent|compose|hashtag|share|login|tos|privacy|jobs)(?:/|$))(\w{1,15})/?$",
     "short_codes": False,
     # Какие ответы страницы читать
-    "capture": "/graphql/[^/]+/(HomeTimeline|HomeLatestTimeline|TweetDetail|UserTweets|UserMedia|UserHighlightsTweets|UserByScreenName|NotificationsTimeline|SearchTimeline)",
+    "capture": r"/graphql/[^/]+/(Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|NotificationsTimeline|Search(Timeline|ByRawQuery))",
     "exact": True,
-    "marker": ["tweet_results", "followers_count", "notification_icon"],
+    # Коды, которыми X отказывает самому аккаунту: слишком часто, нужна проверка, заблокирован
+    "stops": {"88": "limited", "326": "locked", "64": "suspended"},
+    "marker": ["tweet_results", "followers_count", "relationship_counts", "notification_icon"],
     # Обе ленты живут на одной странице, во вкладках
     "prepare_js": """function(feed) {
       const tabs = document.querySelectorAll('[role="tablist"] [role="tab"]');
@@ -90,38 +98,46 @@ def feed_of(url, page, asked):
     return "me" if "HomeTimeline" in url else ""  # остальные ответы к ленте не относятся
 
 
+def is_ad(item):
+    ad = item.get("promotedMetadata") or item.get("promoted_metadata")
+    return bool(ad) and ad.get("disclosure_type") != "Earned"  # Earned: обычный пост, из которого когда-то сделали рекламу
+
+
 def parse(text, every=False):
-    items = [i for doc in documents(text) for i in walk(doc, "tweet_results") if not i.get("promotedMetadata")]
+    items = [i for doc in documents(text) for i in walk(doc, "tweet_results") if not is_ad(i)]
     return safely(items, lambda i: convert(dig(i, "tweet_results", "result")))
 
 
 def people(text):
     """Профиль с описанием и числом читателей. Годится и для страницы человека, и для поиска людей."""
-    found = [dig(u, key, "result") for doc in documents(text) for key in ("user", "user_results") for u in walk(doc, key)]
+    found = [dig(u, key, "result") for doc in documents(text) for key in ("user", "user_results", "user_result_by_screen_name") for u in walk(doc, key)]
     return safely([u for u in found if u], convert_person)
 
 
 def convert_person(u):
     old = u.get("legacy") or {}
     user = dig(u, "core", "screen_name") or old.get("screen_name")
-    if not user or "followers_count" not in old:
+    counts = u.get("relationship_counts") or {"followers": old.get("followers_count"), "following": old.get("friends_count")}
+    if not user or counts.get("followers") is None:
         return None
     about = dig(u, "profile_bio", "description") or old.get("description") or ""
-    for link in dig(old, "entities", "description", "urls") or []:
+    for link in dig(u, "profile_bio", "entities", "description", "urls") or dig(old, "entities", "description", "urls") or []:
         about = about.replace(link.get("url") or "\0", clean_link(link.get("expanded_url")))
-    born = dig(u, "core", "created_at") or old.get("created_at")
     ties = u.get("relationship_perspectives") or old
+    known = lambda *values: None if all(v is None for v in values) else any(values)  # None: в этом ответе об этом ни слова
+    best = dig(u, "highlights_info", "highlighted_tweets")
     return new_person(
         "x", user, url=f"https://x.com/{user}", name=html.unescape(dig(u, "core", "name") or old.get("name") or user),
         avatar=web_url(dig(u, "avatar", "image_url") or old.get("profile_image_url_https")).replace("_normal.", "_400x400."),
-        banner=big_banner(web_url(old.get("profile_banner_url"))), about=html.unescape(about), followers=old["followers_count"] or 0,
-        follows=old.get("friends_count"), following=bool(ties.get("following")), follows_you=bool(ties.get("followed_by")),
-        closed=bool(dig(u, "privacy", "protected") or old.get("protected")),
-        verified=bool(u.get("is_blue_verified") or dig(u, "verification", "verified") or old.get("verified")),
-        posts=old.get("statuses_count"), place=html.unescape(dig(u, "location", "location") or (old.get("location") if isinstance(old.get("location"), str) else "") or ""),
-        site=clean_link(dig(old, "entities", "url", "urls", 0, "expanded_url")), joined=moment({"created_at": born}) if born else 0,
-        pinned=[f"x:{i}" for i in old.get("pinned_tweet_ids_str") or []],
-        highlights=bool(int(dig(u, "highlights_info", "highlighted_tweets") or 0)))
+        banner=big_banner(web_url(dig(u, "banner", "image_url") or old.get("profile_banner_url"))), about=html.unescape(about), followers=counts["followers"],
+        follows=counts.get("following"), following=known(ties.get("following")), follows_you=known(ties.get("followed_by")),
+        closed=known(dig(u, "privacy", "protected"), old.get("protected")),
+        verified=known(u.get("is_blue_verified"), dig(u, "verification", "is_blue_verified"), dig(u, "verification", "verified"), old.get("verified")),
+        posts=dig(u, "tweet_counts", "tweets") or old.get("statuses_count"), place=html.unescape(dig(u, "location", "location") or (old.get("location") if isinstance(old.get("location"), str) else "") or ""),
+        site=clean_link(dig(u, "profile_bio", "entities", "url", "urls", 0, "expanded_url") or dig(old, "entities", "url", "urls", 0, "expanded_url")),
+        joined=moment(u.get("core") or {}) or moment(old) or None,
+        pinned=[f"x:{i}" for i in dig(u, "pinned_items", "tweet_ids_str") or old.get("pinned_tweet_ids_str") or []],
+        highlights=known(best if best is None else int(best)))
 
 
 def big_banner(url):
@@ -158,54 +174,62 @@ def language(code):
     return "" if code == "und" else "none" if code == "zxx" or code.startswith("q") else code[:2]
 
 
-def moment(old):
-    return int(datetime.strptime(old["created_at"], "%a %b %d %H:%M:%S %z %Y").timestamp())
+def moment(node):
+    if node.get("created_at_ms"):
+        return int(node["created_at_ms"]) // 1000
+    return int(datetime.strptime(node["created_at"], "%a %b %d %H:%M:%S %z %Y").timestamp()) if node.get("created_at") else 0
 
 
 def convert(tweet, nested=False):
     if not tweet:
         return None
     tweet = tweet.get("tweet", tweet)  # TweetWithVisibilityResults
-    old = tweet.get("legacy")
-    if not old:
+    old, details = tweet.get("legacy") or {}, tweet.get("details") or {}
+    ts = moment(details) or moment(old)
+    if not ts:
         return None  # удалён или скрыт
+    counts, mine = tweet.get("counts") or old, tweet.get("perspective") or old
     person = dig(tweet, "core", "user_results", "result") or {}
     name = dig(person, "core", "name") or dig(person, "legacy", "name") or ""
     user = dig(person, "core", "screen_name") or dig(person, "legacy", "screen_name") or ""
 
-    original = dig(old, "retweeted_status_result", "result")
+    original = dig(old, "retweeted_status_result", "result") or dig(old, "retweeted_status_results", "result")
     if original and not nested:
         post = convert(original, nested=True)
         if post:
             post["by"] = name
-            post["at"] = moment(old)  # в ленте репост стоит там, где его сделали, а не по дате оригинала
+            post["at"] = ts  # в ленте репост стоит там, где его сделали, а не по дате оригинала
         return post
 
     key = tweet.get("rest_id") or old["id_str"]
-    media = [m for m in map(convert_media, dig(old, "extended_entities", "media") or dig(old, "entities", "media") or []) if m]
+    media = [m for m in map(convert_media, tweet.get("media_entities2") or dig(old, "extended_entities", "media") or dig(old, "entities", "media") or []) if m]
     note = dig(tweet, "note_tweet", "note_tweet_results", "result")
-    body = dig(note, "text") or old.get("full_text", "")
-    urls = (dig(note, "entity_set", "urls") if note else None) or dig(old, "entities", "urls") or []
+    body = dig(note, "text") or details.get("full_text") or old.get("full_text") or ""
+    urls = (dig(note, "entity_set", "urls") if note else None) or tweet.get("url_entities") or dig(old, "entities", "urls") or []
     for m in dig(old, "entities", "media") or []:
         body = body.replace(m.get("url") or "\0", "")
+    quote = tweet.get("quoted_tweet_results") or tweet.get("quoted_status_result") or {}
+    quote_id = old.get("quoted_status_id_str") or quote.get("rest_id")
     links = []
     for u in urls:
         full = clean_link(u.get("expanded_url"))
-        quoted_link = old.get("quoted_status_id_str") and old["quoted_status_id_str"] in full
+        quoted_link = quote_id and quote_id in full
         body = body.replace(u.get("url") or "\0", "" if quoted_link else full)
         if full and not quoted_link:
             links.append(full)
+    if tweet.get("media_entities2"):
+        body = re.sub(r"\s*https://t\.co/\w+\s*$", "", body)  # ссылка на собственное фото: новый сайт не говорит, какая именно
     link, poll = convert_card(tweet, links)
-    quoted = None if nested else convert(dig(tweet, "quoted_status_result", "result"), nested=True)
+    quoted = None if nested else convert(quote.get("result"), nested=True)
     return new_post(
         "x", key, url=f"https://x.com/{user or 'i'}/status/{key}", name=html.unescape(name), user=user,
         avatar=web_url(dig(person, "avatar", "image_url") or dig(person, "legacy", "profile_image_url_https")),
-        ts=moment(old),
-        text=html.unescape(body).strip(), lang=language(old.get("lang") or ""), likes=old.get("favorite_count") or 0,
-        reposts=(old.get("retweet_count") or 0) + (old.get("quote_count") or 0), replies=old.get("reply_count") or 0,
-        liked=bool(old.get("favorited")), reposted=bool(old.get("retweeted")), media=media, link=link, poll=poll,
-        quote=as_quote(quoted) if quoted else None, is_reply=bool(old.get("in_reply_to_status_id_str")),
-        reply_to=answered(old.get("in_reply_to_screen_name"), user),
+        ts=ts,
+        text=html.unescape(body).strip(), lang=language(old.get("lang") or ""), likes=counts.get("favorite_count") or 0,
+        reposts=(counts.get("retweet_count") or 0) + (counts.get("quote_count") or 0), replies=counts.get("reply_count") or 0,
+        liked=bool(mine.get("favorited")), reposted=bool(mine.get("retweeted")), media=media, link=link, poll=poll,
+        quote=as_quote(quoted) if quoted else None, is_reply=bool(old.get("in_reply_to_status_id_str") or tweet.get("reply_to_results")),
+        reply_to=answered(old.get("in_reply_to_screen_name") or dig(tweet, "reply_to_user_results", "result", "core", "screen_name"), user),
         conv=old.get("conversation_id_str") or "")
 
 

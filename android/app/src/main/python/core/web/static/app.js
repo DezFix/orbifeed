@@ -1,6 +1,6 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
 const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
-  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, fetched: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
+  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const REPO = "https://github.com/DezFix/orbifeed";
 const current = () => state.stack.at(-1);
 const remember = (list) => { list.forEach((p) => p && state.posts.set(p.id, p)); return list; };
@@ -35,11 +35,19 @@ function visible(list) {
     !muted.some((w) => `${p.text} ${p.quote?.text || ""}`.toLowerCase().includes(w)));
 }
 
+// Сеть отказала аккаунту: до этого времени приложение к ней не обращается
+const stopped = (n) => Date.now() < (state.until[n] || 0);
+function stopText(n) {
+  const name = NETS[n].name, time = new Date(state.until[n]).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
+  return { locked: `${name} просит подтвердить, что это вы. Откройте ${name} и пройдите проверку`, suspended: `${name} заблокировал ваш аккаунт. Откройте ${name}, чтобы узнать причину` }[state.trouble[n]]
+    || `${name} просит подождать. Новое загрузим после ${time}`;
+}
 function troubleHtml() {
   return NET_IDS.map((n) => {
     const name = esc(NETS[n].name);
     if (!state.on[n]) return `<button class="alert" data-do="login" data-net="${n}">Войти в ${name}, чтобы видеть посты</button>`;
-    const why = { failed: `Новые посты из ${name} пока не загрузились. Повторить`, limited: `${name} просит подождать. Повторить`,
+    if (stopped(n)) return state.trouble[n] === "limited" ? `<p class="alert calm" role="status">${esc(stopText(n))}</p>` : `<button class="alert" data-do="page" data-net="${n}" data-page="home">${esc(stopText(n))}</button>`;
+    const why = { failed: `Новые посты из ${name} пока не загрузились. Повторить`,
       old: `Для ${name} обновите Android System WebView в Google Play` }[state.trouble[n]];
     if (why) return `<button class="alert" data-do="refresh">${why}</button>`;
     return "";
@@ -67,12 +75,15 @@ const updateRow = () => {
     <button class="${install ? "primary" : "secondary"}" data-do="${install ? "update" : "checkUpdate"}" ${busy ? "disabled" : ""}>${install ? "Обновить" : "Проверить"}</button></div>`;
 };
 
+// Серые заготовки, пока первых постов ещё нет
+const SKELETON = `<p role="status">Загружаем посты</p><div class="ghosts" aria-hidden="true">${"<div><i></i><b></b><b></b><b></b></div>".repeat(4)}</div>`;
+
 const screens = {
   feed: () => {
     const list = visible(state.lists[state.feed]);
     const busy = Object.values(state.busy).some(Boolean);
-    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><p class="empty" id="foot">${busy ? "Загружаем посты" : list.length ? "" :
-      active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</p>` };
+    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><div class="empty" id="foot">${busy ? (list.length ? "Загружаем посты" : SKELETON) : list.length ? "" :
+      active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</div>` };
   },
   notices: noticesScreen,
   person: personScreen,
@@ -96,28 +107,30 @@ const screens = {
     <small>${state.on[n] ? "Вход выполнен" : "Вход не выполнен"}</small></div>
     <button class="${state.on[n] ? "secondary" : "primary"}" data-do="${state.on[n] ? "logout" : "login"}" data-net="${n}">${state.on[n] ? "Выйти" : "Войти"}</button></div>`).join("") +
     `<p class="note">Вы входите на настоящей странице сети. Куки хранятся только на телефоне, «Выйти» удаляет их и загруженные посты этой сети.</p>` }),
-  report: () => ({ title: "Диагностика", html: `<p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
-    <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div>` }),
+  report: () => ({ title: "Диагностика", html: `<div class="full"><p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
+    <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div></div>` }),
   storage: () => ({ title: "Данные на телефоне", html: [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
     ["dropLangs", "Скачанные языки", "Для перевода их придётся скачать снова", "Удалить"], ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
     `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") }),
   section: (key) => ({ title: SETTINGS[key].title, html: SETTINGS[key].items.map(([k, label, , hint, opts]) => {
     const small = hint ? `<small>${hint}</small>` : "";
     if (opts === "text") return `<label class="setting tall"><strong>${label}</strong>${small}<input data-pref="${k}" value="${esc(prefs[k])}"></label>`;
+    if (Array.isArray(opts)) return `<label class="setting tall"><strong>${label}</strong>${small}<select data-pref="${k}">${opts.map((v) =>
+      `<option value="${v}" ${prefs[k] === v ? "selected" : ""}>${esc(v ? langName(v) : `Как в телефоне: ${langName(PHONE_LANG)}`)}</option>`).join("")}</select></label>`;
     if (opts) return `<div class="setting tall"><strong id="l-${k}">${label}</strong>${small}<div class="choice" role="group" aria-labelledby="l-${k}">${Object.entries(opts).map(([v, t]) =>
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
   }).join("") + (key === "updates" ? updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") : "") +
-    (key === "translate" ? `<p class="note">Переводим на ${esc(langName(TARGET))}: это язык вашего телефона. Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
+    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
   post: (id) => {
     const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
     if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
     const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
-    return { title: "Пост", html: before.map((p) => postHtml(p)).join("") + postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
+    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
       <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${textBlock(p.id, p.net, p.text, p.lang)}${mediaHtml(p)}${extrasHtml(p)}${actsHtml(p)}</div>`).join("") +
       (busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
-      `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` };
+      `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div></div>` };
   },
 };
 
@@ -203,7 +216,7 @@ const watchVideos = () => {
 };
 
 function applyLook() {
-  Object.assign($("#phone").dataset, { theme: prefs.theme, size: prefs.size });
+  Object.assign($("#phone").dataset, { theme: themeNow(), size: prefs.size });
   $("#phone").classList.toggle("compact", prefs.compact);
   $("#phone").classList.toggle("still", !motion());
 }
@@ -250,7 +263,7 @@ function refresh(force = false) {
   if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 5 * 60e3)) return;
   state.fetched[state.feed] = Date.now();
   paging.delete(state.feed);
-  nets.forEach((n) => { state.busy[n] = true; state.trouble[n] = ""; });
+  nets.forEach((n) => { state.busy[n] = true; if (!stopped(n)) state.trouble[n] = ""; });
   Native.refresh(state.feed, nets.join(","));
   if (onFeed()) { if (force) $("#screen").scrollTo({ top: 0 }); render(); }
 }
@@ -268,14 +281,24 @@ function loadAny(what, failed) {
 }
 
 // Сообщения от оболочки
+const pauseTimers = {};
 const events = {
-  feed: ({ net, feed }) => { if (feed === state.feed) state.trouble[net] = ""; return loadFeed(feed); },
+  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = ""; return loadFeed(feed); },
   status: ({ net, feed, state: s }) => {
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
     if (onFeed()) { render(); maybeMore(); }
   },
+  paused: ({ net, state: s, until }) => {
+    Object.assign(state, { trouble: { ...state.trouble, [net]: s }, until: { ...state.until, [net]: until } });
+    if (onFeed()) render(); else if (s) toast(stopText(net));
+    clearTimeout(pauseTimers[net]);
+    const again = () => { state.fetched = {}; if (onFeed() && !document.hidden) refresh(); };
+    if (!s) again(); // проверка пройдена
+    else if (s === "limited") pauseTimers[net] = setTimeout(again, until - Date.now() + 1000);
+  },
+  look: ({ dark }) => { systemDark = dark; applyLook(); },
   update: (u) => {
     state.update = u;
     if (onFeed() || current()?.arg === "updates") render();
@@ -287,12 +310,12 @@ const events = {
     clearTimeout(p.timer);
     p.busy = false;
     p.empty = countOf(what) > p.len ? 0 : p.empty + 1;
-    if (p.empty >= 3) { p.end = true; if (what === "me" && !countOf(what)) toast("Соцсети пока не прислали ничего нового"); if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
+    if (p.empty >= 2) { p.end = true; if (what === "me" && !countOf(what)) toast("Соцсети пока не прислали ничего нового"); if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
     if (current()?.arg === what) render();
     maybeMore();
   },
   thread: ({ post }) => loadAny(post, false),
-  threadDone: ({ post, ok }) => { visiting.delete(post); return loadAny(post, !ok).then(() => maybeMore()); },
+  threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); return loadAny(post, !ok).then(() => maybeMore()); },
   logins: (on) => {
     const added = NET_IDS.some((n) => on[n] && !state.on[n]);
     state.on = on;
@@ -302,9 +325,10 @@ const events = {
   acted: (r) => {
     if (r.kind === "send") return sent(r);
     if (r.ok) return;
+    const net = r.id.split(":")[0];
     ({ like: mark, repost: markRepost, follow: setFollow })[r.kind](r.id, !r.on);
     const name = NETS[r.id.split(":")[0]].name, what = { like: "Лайк", repost: "Репост", follow: "Подписка" }[r.kind];
-    toast(r.clicked ? `${name} не подтвердил действие «${what}». Проверьте позже.` : `${name}: действие «${what}» не прошло, попробуйте ещё раз`);
+    toast(r.paused && stopped(net) ? stopText(net) : r.clicked ? `${name} не подтвердил действие «${what}». Проверьте позже.` : `${name}: действие «${what}» не прошло, попробуйте ещё раз`);
   },
   savedFile: ({ ok }) => toast(ok ? "Сохраняем в «Загрузки»" : "Не получилось сохранить файл"),
 };
@@ -412,12 +436,13 @@ const actions = {
     if (route?.name === "post") loadThread(route.arg);
     if (route?.name === "person") loadPerson(route.arg);
   },
-  again: () => { visit(current().arg, state.posts.get(current().arg)?.url); render(); },
+  again: () => { paging.delete(current().arg); visit(current().arg, state.posts.get(current().arg)?.url); render(); },
   open: (d) => {
     if (current()?.name === "post" && current().arg === d.id) return;
     if (!$("#sheet").hidden) closeSheet();
     state.thread = null;
-    visit(d.id, d.url || state.posts.get(d.id)?.url || "");
+    paging.delete(d.id);
+    visitOnce(d.id, d.url || state.posts.get(d.id)?.url || "");
     go("post", d.id);
     loadThread(d.id);
   },
@@ -479,9 +504,9 @@ const actions = {
     refocus(`[data-key="${d.key}"][data-value="${d.value}"]`);
   },
   login: (d) => Native.login(d.net),
-  logout: async (d) => { Native.logout(d.net); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
-  cache: async () => { await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
-  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); render(); toast("Настройки сброшены"); },
+  logout: async (d) => { Native.logout(d.net); state.busy[d.net] = false; visited.clear(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
+  cache: async () => { visited.clear(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
+  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
   wchoose: (d) => { setPref(d.key, d.value); if (d.key === "startTab") state.feed = d.value; applyLook(); showWelcome(2, false); refocus(`#welcome [data-key="${d.key}"][data-value="${d.value}"]`); },
@@ -498,11 +523,13 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "draft") return checkDraft();
+  if (e.target.dataset.target) return pickTarget(e.target.dataset.target, e.target.checked);
   const k = e.target.dataset.pref;
   if (!k) return;
   if (k === "lock" && e.target.checked && !Native.canLock()) { e.target.checked = false; return toast("Сначала включите блокировку экрана в настройках телефона"); }
   setPref(k, e.target.type === "checkbox" ? e.target.checked : e.target.value);
   applyLook();
+  if (k === "lang") { changeLang(); render(); }
   if (k === "translateAll") { tr.shown.clear(); render(); }
 });
 // Если картинка не загрузилась, убираем её, под аватаром останется буква.
@@ -515,12 +542,13 @@ function morePlace() {
   if (onFeed()) return active().length && state.lists[state.feed].length ? [[state.feed, active().join(",")]] : null;
   const r = current();
   if (r?.name === "person" && state.person?.posts.length) return [[r.arg, r.arg.split(":")[0]]];
+  if (r?.name === "post" && state.thread?.id === r.arg && state.thread.comments.length) return [[r.arg, r.arg.split(":")[0]]];
   if (r?.name === "search" && search.text) return searchKeys().map((k) => [k, k.split(":")[0]]);
   return null;
 }
-// Догрузка повторяется, пока до конца списка близко и сеть присылает новое. Три пустых ответа подряд — посты кончились.
+// Догрузка повторяется, пока до конца списка близко и сеть присылает новое. Два пустых ответа подряд — посты кончились.
 const paging = new Map(); // что листаем -> { busy, wait, len, empty, end }
-const countOf = (what) => (what === "me" ? state.lists.me.filter((p) => p.now) : !what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.person?.id === what ? state.person.posts : []).length;
+const countOf = (what) => (what === "me" ? state.lists.me.filter((p) => p.now) : !what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.thread?.id === what ? state.thread.comments : state.person?.id === what ? state.person.posts : []).length;
 // В «Для меня» новое просим, когда заканчиваются посты последнего обновления: ниже уже виденные
 function farFromEnd(s) {
   if (!onFeed() || state.feed !== "me") return s.scrollTop + s.clientHeight < s.scrollHeight - 1600;
@@ -531,7 +559,9 @@ function maybeMore(force = false) {
   const s = $("#screen");
   if (onFeed() && Object.values(state.busy).some(Boolean)) return; // сначала закончится обновление
   if (!force && farFromEnd(s)) return;
-  for (const [what, nets] of morePlace() || []) {
+  for (const [what, all] of morePlace() || []) {
+    const nets = all.split(",").filter((n) => !stopped(n)).join(",");
+    if (!nets) continue;
     const p = paging.get(what) || { empty: 0 };
     if (p.busy || p.end || visiting.has(what)) continue;
     Object.assign(p, { busy: true, wait: nets.split(",").length, len: countOf(what) });

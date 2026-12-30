@@ -62,7 +62,7 @@ class FeedLoaderTest {
                 NetPage(context, net, js, { _, c ->
                     bodies += c
                     val real = if ("Latest" in c.url) "subs" else "me"
-                    if (c.status == 200) loader!!.got(real) else if (c.status == 429) loader!!.limited()
+                    if (net.limits.check(c)) loader!!.stop() else if (c.status == 200) loader!!.got(real)
                 }, { loader!!.died() })
             }) { f, s -> states += "$f $s" }
             loader!!.refresh(feed)
@@ -92,6 +92,26 @@ class FeedLoaderTest {
     @Test fun limitIsReported() {
         serve { _, _ -> 429 to "{}" }
         assertEquals("me limited", load("me"))
+    }
+
+    @Test fun lockedAccountStopsLoading() {
+        serve { _, _ -> 200 to """{"errors":[{"code":326,"message":"locked"}],"data":{}}""" }
+        assertEquals("me locked", load("me"))
+        main.post { loader!!.refresh("me") } // сеть отказала: страницу больше не открываем
+        assertEquals("me locked", states.poll(50, TimeUnit.SECONDS))
+        assertEquals(1, asked.count { it == "/home" })
+    }
+
+    @Test fun pageSleepsAfterWorkAndWakesForTheNext() {
+        serve { _, _ -> 200 to POSTS }
+        assertEquals("me done", load("me"))
+        val page = loader!!.page!!
+        assertTrue(page.awake)
+        Thread.sleep(8_000)
+        assertTrue("страница не уснула", !page.awake)
+        main.post { loader!!.refresh("me") }
+        assertEquals("me done", states.poll(50, TimeUnit.SECONDS))
+        assertTrue("страница не проснулась", page.awake)
     }
 
     @Test fun givesUpAfterAllTries() {

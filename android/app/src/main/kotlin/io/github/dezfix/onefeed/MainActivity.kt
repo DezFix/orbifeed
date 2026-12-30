@@ -6,6 +6,7 @@ import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -84,6 +85,15 @@ class MainActivity : Activity() {
                 val port = core.callAttr("start", filesDir.path, key).toInt()
                 val list = JSONArray(core.callAttr("nets_json").toString())
                 nets = List(list.length()) { Net(list.getJSONObject(it)) }.associateBy { it.id }
+                val kept = getSharedPreferences("limits", MODE_PRIVATE)
+                for (net in nets.values) {
+                    net.limits.restore(kept.getString(net.id, "").orEmpty())
+                    net.limits.changed = {
+                        kept.edit().putString(net.id, net.limits.save()).apply()
+                        Log.add(net.name, net.limits.state.ifEmpty { "ограничение снято" })
+                        tellPause(net)
+                    }
+                }
                 origin = "http://127.0.0.1:$port"
                 runOnUiThread { ui.loadUrl("$origin/open?key=$key") }
             } catch (e: Exception) {
@@ -97,8 +107,18 @@ class MainActivity : Activity() {
         root.addView(TextView(this).apply { this.text = text; textSize = 16f; setTextColor(Color.BLACK); setBackgroundColor(Color.WHITE); setPadding(48, 96, 48, 48) }, FrameLayout.LayoutParams(-1, -1))
     }
 
+    private fun systemDark() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private fun dark() = prefs.theme == "dark" || (prefs.theme == "auto" && systemDark())
+
+    /** Телефон сменил тему, пока приложение открыто. */
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        look()
+        tell("look", JSONObject().put("dark", systemDark()))
+    }
+
     private fun look() {
-        val dark = prefs.dark
+        val dark = dark()
         root.setBackgroundColor(if (dark) Color.rgb(0x1a, 0x27, 0x31) else Color.WHITE)
         WindowCompat.getInsetsController(window, root).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
         if (prefs.hide) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -108,12 +128,20 @@ class MainActivity : Activity() {
 
     private fun logins() = JSONObject().apply { nets.values.forEach { put(it.id, it.loggedIn()) } }
 
+    private fun tellPause(net: Net) = tell("paused", JSONObject().put("net", net.id).put("state", net.limits.state).put("until", net.limits.until))
+
+    /** Сеть просила не обращаться к ней: напоминаем об этом на экране. */
+    private fun paused(net: Net) = net.limits.blocked().also { if (it) tellPause(net) }
+
+    /** Сеть отказала: останавливаем всё, что с ней начато. */
+    private fun refused(net: Net, c: Caught) = net.limits.check(c).also { if (it) loaders[net.id]?.stop() }
+
     // ---------- Скрытые страницы ----------
     private fun makePage(net: Net, died: (NetPage) -> Unit) =
         NetPage(this, net, captureJs, ::caught, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) }
 
     private fun actor(net: Net) = actors.getOrPut(net.id) {
-        Actor(net, { died -> NetPage(this, net, captureJs, { _, _ -> }, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) } }) { result -> tell("acted", result) }
+        Actor(net, { died -> NetPage(this, net, captureJs, { _, c -> refused(net, c) }, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) } }) { result -> tell("acted", result) }
     }
 
     private fun loader(net: Net) = loaders.getOrPut(net.id) {
@@ -132,25 +160,26 @@ class MainActivity : Activity() {
         val post = from.post
         val net = from.net
         val round = from.round
+        if (refused(net, c)) return Log.add(net.name, "отказ, код ${c.status} ${c.stop}")
         worker.execute {
             var count = 0
             if (c.body.isNotEmpty()) count = try { core.callAttr("ingest", net.id, c.url, c.page, feed, post, c.body, round).toInt() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); 0 }
             val what = if (net.exact) c.url.substringBefore('?').substringAfterLast('/') else "ответ"
             Log.add(net.name, "$what, код ${c.status}, постов $count")
-            if (post.isNotEmpty()) { if (count > 0) { runOnUiThread { if (from.post == post) from.got = true }; tell("thread", JSONObject().put("post", post)) }; return@execute }
+            if (post.isNotEmpty()) { if (count > 0) { runOnUiThread { from.news++; if (from.post == post) from.got = true }; tell("thread", JSONObject().put("post", post)) }; return@execute }
             val real = core.callAttr("feed_of", net.id, c.url, c.page, feed).toString()
             if (count > 0) tell("feed", JSONObject().put("net", net.id).put("feed", real).put("count", count))
             runOnUiThread {
+                if (count > 0) from.news++
                 // Пустой, но успешный ответ значит, что новых постов нет, это не ошибка
                 if (count > 0 || (net.exact && c.status == 200)) loaders[net.id]?.got(real)
-                else if (net.exact && c.status == 429) loaders[net.id]?.limited()
             }
         }
     }
 
     private fun refresh(feed: String, id: String, round: Long) {
         val net = nets[id] ?: return
-        val state = if (!net.loggedIn()) "login" else if (!NetPage.supported()) "old" else null
+        val state = if (!net.loggedIn()) "login" else if (!NetPage.supported()) "old" else if (paused(net)) net.limits.state else null
         if (state == null) return loader(net).refresh(feed, round)
         if (state == "login") tell("logins", logins())
         tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
@@ -160,7 +189,7 @@ class MainActivity : Activity() {
     private fun visit(what: String, url: String) {
         val net = nets[what.substringBefore(":")] ?: return
         val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", what).put("ok", ok)) }
-        if (!net.loggedIn() || !NetPage.supported()) return done(false)
+        if (!net.loggedIn() || !NetPage.supported() || paused(net)) return done(false)
         load(net, what, url, 0, done)
     }
 
@@ -170,15 +199,28 @@ class MainActivity : Activity() {
         p.got = false
         val job = p.start(url)
         // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
-        p.after(job, 4_000) { p.web.evaluateJavascript(SCROLL, null) }
-        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1) done(p.got) else load(net, what, url, 1, done) }
+        // Если X уже прислал посты, сами не листаем: остальное догрузится, когда до него дочитают. Уведомления дальше не догружаются
+        p.after(job, 4_000) { if (!net.exact || !p.got || what.endsWith(":!")) turn(p) }
+        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.rest(); done(p.got) } else load(net, what, url, 1, done) }
     }
 
     /** Сеть догружает посты, только когда страницу листают. У самого конца сдвигаемся вверх и обратно, иначе она не заметит. */
-    private fun scroll(p: NetPage, left: Int, done: () -> Unit) {
-        if (left == 0) return done()
+    private fun turn(p: NetPage) {
+        if (p.net.limits.blocked()) return
+        p.net.limits.used(opened = false)
         p.web.evaluateJavascript(SCROLL, null)
-        root.postDelayed({ scroll(p, left - 1, done) }, 1_800)
+    }
+
+    /** Листает, пока не придёт новое, но не больше left раз. */
+    private fun scroll(p: NetPage, left: Int, visit: Int = p.visit, news: Int = p.news, done: () -> Unit) {
+        if (left == 0 || p.news != news || p.visit != visit || p.net.limits.blocked()) {
+            p.rest(visit)
+            root.postDelayed(done, 600) // экран успевает взять новые посты из хранилища
+            return
+        }
+        p.wake()
+        turn(p)
+        root.postDelayed({ scroll(p, left - 1, visit, news, done) }, 2_500)
     }
 
     private fun address(net: Net, rest: String) = when {
@@ -196,10 +238,13 @@ class MainActivity : Activity() {
     // ---------- Окно поверх ленты ----------
     private fun show(net: Net?, url: String, login: Boolean = false) {
         panel?.close()
+        val before = net?.limits?.state
         val p = Panel(this, net, blocker, { prefs }, { if (login && net!!.loggedIn() && panel === it) it.view.postDelayed({ if (panel === it) it.close() }, 1200) }) {
             panel?.let { root.removeView(it.view) }
             panel = null
             CookieManager.getInstance().flush()
+            // Человек видел страницу сети и мог пройти проверку: пробуем снова. Просьбу подождать это не отменяет
+            if (net != null && before == net.limits.state && before != "limited") net.limits.clear()
             tell("logins", logins())
         }
         panel = p
@@ -256,20 +301,21 @@ class MainActivity : Activity() {
         if (request == Panel.PICK_FILE) panel?.filePicked(result, data)
     }
 
-    override fun onStart() { super.onStart(); lock.shown() }
-    override fun onStop() { super.onStop(); lock.hidden() }
-    override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.web.onPause() } }
-    override fun onResume() { super.onResume(); postPages.values.forEach { it.web.onResume() }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
+    override fun onStart() { super.onStart(); ui.onResume(); lock.shown() }
+    override fun onStop() { super.onStop(); ui.onPause(); lock.hidden() }
+    override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.onScreen(false) } }
+    override fun onResume() { super.onResume(); postPages.values.forEach { it.onScreen(true) }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
     override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; actors.values.forEach { it.close() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
 
     /** Команды от экранов. Доступны только странице ядра: в этом окне другие сайты не открываются. */
     inner class Bridge {
         private fun main(action: () -> Unit) = runOnUiThread(action)
         @JavascriptInterface fun logins(): String = this@MainActivity.logins().toString()
+        @JavascriptInterface fun dark(): Boolean = systemDark()
         @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready"); main { if (prefs.updates) updater.check() } }
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
-            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme") == "dark", p.optBoolean("updates", true))
+            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme", "auto"), p.optBoolean("updates", true))
             lock.enabled = p.optBoolean("lock")
             look()
         }
@@ -280,7 +326,8 @@ class MainActivity : Activity() {
                 val net = nets[id]
                 val page = if (":" in feed) postPages.values.firstOrNull { it.post == feed } else loaders[id]?.page?.takeIf { it.feed == feed }
                 val url = if (net != null && ":" in feed) address(net, feed.substringAfter(":")) else null
-                if (page != null) scroll(page, SCROLLS, done)
+                if (net != null && paused(net)) done()
+                else if (page != null) scroll(page, SCROLLS, done = done)
                 else if (net != null && url != null) load(net, feed, url, 1) { done() } // страницу уже занял другой человек
                 else done()
             }
@@ -331,6 +378,7 @@ class MainActivity : Activity() {
             postPages.keys.filter { it.startsWith("$id:") }.forEach { postPages.remove(it)?.destroy() }
             actors.remove(id)?.close()
             nets[id]?.logout()
+            nets[id]?.limits?.clear()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
         }
         @JavascriptInterface fun canLock(): Boolean = lock.possible()
@@ -338,7 +386,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun checkUpdate() = main { updater.check() }
         @JavascriptInterface fun installUpdate() = main { updater.install() }
         @JavascriptInterface fun report(): String = "Версия ${packageManager.getPackageInfo(packageName, 0).versionName}, Android ${android.os.Build.VERSION.RELEASE}, " +
-            "WebView ${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this@MainActivity)?.versionName}\n${Log.text()}"
+            "WebView ${androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this@MainActivity)?.versionName}\n${nets.values.joinToString("\n") { "${it.name}: обращений за час ${it.limits.lastHour()}" }}\n${Log.text()}"
         @JavascriptInterface fun copy(text: String) = main {
             (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Диагностика", text))
         }
@@ -373,7 +421,14 @@ class MainActivity : Activity() {
     private companion object {
         const val TAG = "onefeed"
         const val SAVE = 8
-        const val SCROLL = "window.scrollBy(0, -900); setTimeout(() => window.scrollTo(0, document.documentElement.scrollHeight), 150)"
+        /** Threads листает не саму страницу, а блок внутри неё, поэтому сначала находим, что прокручивается. */
+        const val SCROLL = """(() => {
+            const page = document.scrollingElement;
+            const el = page.scrollHeight > innerHeight + 50 ? page : [...document.querySelectorAll('div, main')].filter((b) => b.clientHeight > innerHeight / 2 &&
+              b.scrollHeight > b.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(b).overflowY)).sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || page;
+            el.scrollBy(0, -900);
+            setTimeout(() => el.scrollTo(0, el.scrollHeight), 150);
+          })()"""
         const val SCROLLS = 3
         val MEDIA = listOf(".cdninstagram.com", ".fbcdn.net")
     }

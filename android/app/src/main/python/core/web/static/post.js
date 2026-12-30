@@ -17,7 +17,8 @@ function ago(ts) {
 // Ссылки в тексте становятся кнопками, их открывает защищённый браузер.
 // Имена с @ ведут на страницу человека, #слова в поиск.
 const inline = (attrs, text) => `<button class="inline" ${attrs}>${esc(text)}</button>`;
-const textHtml = (t, net) => t ? `<p class="text">${t.split(/(https?:\/\/[^\s]+|(?<![\w.@/])@[\w.]*\w|(?<![\p{L}\p{N}&/])#[\p{L}\p{N}_]+)/u).map((part, i) => !(i % 2) ? esc(part)
+const MARKS = /(https?:\/\/[^\s]+|(?<![\w.@/])@[\w.]*\w|(?<![\p{L}\p{N}&/])#[\p{L}\p{N}_]+)/u;
+const textHtml = (t, net) => t ? `<p class="text">${t.split(MARKS).map((part, i) => !(i % 2) ? esc(part)
   : part[0] === "@" ? inline(`data-do="person" data-id="${net}:${esc(part)}"`, part)
   : part[0] === "#" ? inline(`data-do="tag" data-text="${esc(part)}"`, part)
   : inline(`data-do="link" data-url="${esc(part)}"`, part.replace(/^https?:\/\/(www\.)?/, "").slice(0, 38))).join("")}</p>` : "";

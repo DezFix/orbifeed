@@ -1,7 +1,7 @@
 package io.github.dezfix.onefeed
 
 /**
- * Загружает ленту одной сети и сам повторяет попытки. Состояния: done, limited (сеть просит подождать), failed.
+ * Загружает ленту одной сети и сам повторяет попытки. Состояния: done, failed или отказ сети из Limits.
  * Все вызовы идут из главного потока.
  */
 class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, private val tries: Int = 3,
@@ -20,6 +20,7 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
     }
 
     private fun next() {
+        if (net.limits.blocked()) return finish(net.limits.state)
         if (attempt == tries) return finish("failed")
         attempt++
         val p = page ?: makePage().also { page = it }
@@ -34,10 +35,12 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
     /** Пришёл ответ для ленты feed. */
     fun got(feed: String) { if (feed == wanted) finish("done") }
 
-    fun limited() { if (wanted.isNotEmpty()) finish("limited") }
+    /** Сеть отказала: не повторяем. */
+    fun stop() { if (wanted.isNotEmpty()) finish(net.limits.state) }
 
     private fun finish(state: String) {
         page?.cancel()
+        page?.rest()
         val feed = wanted
         wanted = ""
         Log.add(net.name, "итог: $state")
@@ -52,9 +55,9 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
     }
 
     /** Пока приложение свёрнуто, время ожидания не идёт. */
-    fun pause() { page?.let { if (wanted.isNotEmpty()) it.cancel(); it.web.onPause() } }
+    fun pause() { page?.let { if (wanted.isNotEmpty()) it.cancel(); it.onScreen(false) } }
     fun resume() {
-        page?.web?.onResume()
+        page?.onScreen(true)
         if (wanted.isNotEmpty()) { attempt = 0; next() }
     }
 

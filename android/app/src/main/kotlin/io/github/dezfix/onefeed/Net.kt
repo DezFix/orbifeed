@@ -19,6 +19,9 @@ class Net(private val c: JSONObject) {
     /** Адрес ответа однозначно говорит, какая это лента. */
     val exact: Boolean = c.getBoolean("exact")
     val marker: JSONArray = c.getJSONArray("marker")
+    /** Коды ошибок, после которых обращаться к сети нельзя. */
+    val stops: JSONObject = c.getJSONObject("stops")
+    val limits = Limits()
     val origins: Set<String> = c.getJSONArray("origins").strings().toSet()
     private val sites = c.getJSONArray("sites").strings()
 

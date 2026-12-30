@@ -13,8 +13,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
-/** Что прочитала страница сети: адрес запроса, адрес страницы, код и сам ответ (пустой, если постов в нём нет). */
-class Caught(val url: String, val page: String, val status: Int, val body: String)
+/** Что прочитала страница сети: адрес запроса, адрес страницы, код и сам ответ (пустой, если постов в нём нет). stop — чем сеть отказала аккаунту. */
+class Caught(val url: String, val page: String, val status: Int, val body: String, val stop: String = "")
 
 /** Настоящая страница сети в скрытом окне. Лежит под экранами приложения. */
 @SuppressLint("SetJavaScriptEnabled")
@@ -28,6 +28,8 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     var round = 0L
     /** Прочитано ли что-нибудь для текущей страницы. */
     var got = false
+    /** Сколько ответов с постами пришло. */
+    var news = 0
 
     init {
         web.settings.apply {
@@ -49,29 +51,70 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         if (supported()) {
             WebViewCompat.addWebMessageListener(web, "feedBridge", net.origins) { _, message, _, isMainFrame, _ ->
                 val data = message.data
-                if (isMainFrame && data != null) JSONObject(data).let { onCaught(this, Caught(it.getString("url"), it.getString("page"), it.getInt("status"), it.getString("body"))) }
+                if (isMainFrame && data != null) JSONObject(data).let { onCaught(this, Caught(it.getString("url"), it.getString("page"), it.getInt("status"), it.getString("body"), it.optString("stop"))) }
             }
             val script = captureJs.replace("__CAPTURE__", JSONObject.quote(net.capture)).replace("__MARKER__", net.marker.toString())
-                .replace("__EXACT__", net.exact.toString())
+                .replace("__EXACT__", net.exact.toString()).replace("__STOPS__", net.stops.toString())
             WebViewCompat.addDocumentStartJavaScript(web, script, net.origins)
         }
+    }
+
+    // Страница работает, только пока от неё что-то нужно и приложение на экране. Иначе её анимации
+    // рисуются под лентой без остановки и быстро сажают батарею.
+    private var needed = true
+    private var onScreen = true
+    var awake = true
+        private set
+    /** Который адрес открыт по счёту. */
+    var visit = 0
+        private set
+    private val sleep = Runnable { needed = false; settle() }
+
+    fun wake() { main.removeCallbacks(sleep); needed = true; settle() }
+
+    /** Работа закончена. Засыпаем не сразу: последние ответы могут быть ещё в пути. Если открыт уже другой адрес, не мешаем ему. */
+    fun rest(id: Int = visit) {
+        if (id != visit) return
+        main.removeCallbacks(sleep)
+        main.postDelayed(sleep, 5_000)
+    }
+
+    fun onScreen(on: Boolean) { onScreen = on; settle() }
+
+    private fun settle() {
+        val run = needed && onScreen
+        if (run == awake) return
+        awake = run
+        if (run) web.onResume() else web.onPause()
     }
 
     /** Отменяет ожидание прошлой задачи и запускает новую. */
     fun start(url: String?): Int {
         job++
         if (url != null) {
+            visit++
+            wake()
             // Пока новая страница грузится, команды попадают ещё на старую: помечаем её, чтобы она не отвечала за новую
             web.evaluateJavascript("window.__old = true", null)
-            web.loadUrl(url)
+            open(job, url)
         }
         return job
+    }
+
+    /** Между открытиями страниц одной сети проходит не меньше двух секунд. Если за это время попросили другую, эта не открывается вовсе. */
+    private fun open(id: Int, url: String) {
+        if (id != job || net.limits.blocked()) return
+        val wait = net.limits.left()
+        if (wait > 0) { main.postDelayed({ open(id, url) }, wait); return }
+        net.limits.used(opened = true)
+        web.loadUrl(url)
     }
 
     fun cancel() { job++ }
 
     fun destroy() {
         cancel()
+        main.removeCallbacks(sleep)
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
     }

@@ -21,7 +21,8 @@ CONFIG = {
     "short_codes": True,  # в адресе поста не номер, а его короткая запись
     "capture": "/graphql",
     "exact": False,
-    "marker": ["thread_items", "follower_count", "sender_users"],
+    "stops": {},
+    "marker": ["thread_items", "direct_reply", "follower_count", "sender_users"],
     "prepare_js": "",
     "media_hosts": [".cdninstagram.com", ".fbcdn.net"],  # видео отсюда играет только через ядро (media.py)
     "own_notices": True,
@@ -101,8 +102,28 @@ def feed_of(url, page, asked):
 
 def parse(text, every=False):
     """every: все посты цепочки (нужно на странице поста), иначе только первый."""
-    chains = [t["thread_items"] for doc in documents(text) for t in walk(doc, "thread_items") if isinstance(t["thread_items"], list)]
-    return safely([i for chain in chains for i in (chain if every else chain[:1])], lambda i: convert(i.get("post")))
+    found = []
+    for doc in documents(text):
+        for t in walk(doc, "thread_items"):
+            if isinstance(t["thread_items"], list):
+                found += [dig(i, "post") for i in (t["thread_items"] if every else t["thread_items"][:1])]
+        if every:  # сам пост на своей странице
+            found += [m["media"] for m in walk(doc, "media") if isinstance(m["media"], dict) and "code" in m["media"]]
+        found += [p for chain in views(doc, every) for p in (chain if every else chain[:1])]
+    return safely(found, convert)
+
+
+def views(node, deep):
+    """Цепочки в новой форме: posts.edges[].node. Так приходят комментарии, они лежат внутри поста (direct_replies). deep: брать и их."""
+    answers = set() if deep else {id(t) for r in walk(node, "direct_replies") for t in walk(r["direct_replies"], "posts")}
+    for t in walk(node, "posts"):
+        edges = dig(t, "posts", "edges")
+        if id(t) in answers or not isinstance(edges, list):
+            continue
+        chain = [dig(e, "node") for e in edges]
+        yield chain
+        if deep:
+            yield from views(chain, deep)
 
 
 def people(text):
