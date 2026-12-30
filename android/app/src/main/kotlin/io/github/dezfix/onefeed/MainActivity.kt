@@ -155,7 +155,7 @@ class MainActivity : Activity() {
         tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
     }
 
-    /** Открывает в скрытом окне пост («x:123»), человека («x:@имя»), уведомления («x:!») или поиск («x:?p:слово»). */
+    /** Открывает в скрытом окне пост («x:123»), человека («x:@имя», вкладка «x:@имя/media»), уведомления («x:!») или поиск («x:?p:слово»). */
     private fun visit(what: String, url: String) {
         val net = nets[what.substringBefore(":")] ?: return
         val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", what).put("ok", ok)) }

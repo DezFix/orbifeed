@@ -26,7 +26,12 @@ class Net(private val c: JSONObject) {
     fun publishUrl(text: String): String = c.getString("publish").replace("{text}", Uri.encode(text))
     fun replyUrl(key: String, postUrl: String, text: String): String =
         c.getString("reply").ifEmpty { postUrl }.replace("{key}", key).replace("{text}", Uri.encode(text))
-    fun profileUrl(user: String): String = c.getString("profile").replace("{user}", Uri.encode(user))
+    /** who: «имя» или «имя/вкладка». */
+    fun profileUrl(who: String): String {
+        val tabs = c.getJSONArray("tabs")
+        val path = List(tabs.length()) { tabs.getJSONObject(it) }.firstOrNull { it.getString("id") == who.substringAfter("/", "") }?.getString("path").orEmpty()
+        return c.getString("profile").replace("{user}", Uri.encode(who.substringBefore("/"))) + path
+    }
     /** kind: p — посты, u — люди. */
     fun searchUrl(kind: String, text: String): String = c.getJSONObject("search").getString(kind).replace("{text}", Uri.encode(text))
 

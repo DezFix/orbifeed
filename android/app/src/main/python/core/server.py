@@ -27,7 +27,7 @@ langs = None
 
 
 def public_nets():
-    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "short_codes", "own_notices", "media_hosts")} for n, m in NETS.items()}
+    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "profile", "tabs", "short_codes", "own_notices", "media_hosts")} for n, m in NETS.items()}
 
 
 def nets_json():
@@ -70,7 +70,7 @@ def create_app(key):
     def post(post_id):
         return jsonify({"post": store.post(post_id), "comments": store.comments(post_id)})
 
-    @app.get("/api/person/<person_id>")
+    @app.get("/api/person/<path:person_id>")
     def person(person_id):
         return jsonify(store.person(person_id))
 
@@ -139,12 +139,12 @@ def create_app(key):
 def ingest(net, url, page, feed, post, body):
     """Принимает ответ страницы от оболочки. Возвращает, сколько постов удалось прочитать."""
     module = NETS[net]
-    # post говорит, что открыто на скрытой странице: «x:123» пост, «x:@имя» человек, «x:!» уведомления, «x:?p:слово» поиск, пусто — лента
+    # post говорит, что открыто на скрытой странице: «x:123» пост, «x:@имя» или «x:@имя/replies» человек и его вкладка, «x:!» уведомления, «x:?p:слово» поиск, пусто — лента
     what = post.partition(":")[2][:1]
     if what == "!":
         return store.add_notices(module.notices(body))
     if what == "@":
-        return store.add_person(post, module.people(body), module.parse(body))
+        return store.add_person(post, module.people(body), module.parse(body, every=True))
     if what == "?":
         return store.add_found(post, module.people(body), module.parse(body))
     posts = module.parse(body, every=bool(post))

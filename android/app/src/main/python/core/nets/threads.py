@@ -1,5 +1,5 @@
 """Threads: описание сети и разбор ответов, которые получает её страница."""
-from .base import as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
+from .base import answered, as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
 
 CONFIG = {
     "id": "t", "name": "Threads", "limit": 500, "color": "#b8246a", "dark": "#f58bb9",
@@ -13,6 +13,8 @@ CONFIG = {
     "publish": "https://www.threads.com/intent/post?text={text}",
     "reply": "",  # отвечаем на странице самого поста
     "profile": "https://www.threads.com/@{user}",
+    "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/replies", "flag": ""},
+             {"id": "media", "name": "Медиа", "path": "/media", "flag": ""}, {"id": "reposts", "name": "Репосты", "path": "/reposts", "flag": ""}],
     "search": {"p": "https://www.threads.com/search?q={text}&serp_type=default", "u": "https://www.threads.com/search?q={text}&serp_type=default"},
     "post_link": r"^/(?:@[^/]+/post|t)/([\w-]+)",
     "person_link": r"^/@([\w.]+)/?$",
@@ -116,7 +118,8 @@ def convert_person(u):
         "t", u["username"], url=f"https://www.threads.com/@{u['username']}", name=u.get("full_name") or u["username"],
         avatar=web_url((u.get("hd_profile_pic_versions") or [{}])[-1].get("url") or u.get("profile_pic_url")), about=u.get("biography") or "",
         followers=u.get("follower_count") or 0, following=bool(ties.get("following")), follows_you=bool(ties.get("followed_by")),
-        closed=bool(u.get("text_post_app_is_private")))
+        closed=bool(u.get("text_post_app_is_private")), verified=bool(u.get("is_verified")),
+        site=clean_link(dig(u, "bio_links", 0, "url")))
 
 
 def notices(text):
@@ -159,11 +162,12 @@ def convert(post, nested=False):
     return new_post(
         "t", key, url=f"https://www.threads.com/@{user}/post/{code}", name=person.get("full_name") or user, user=user,
         avatar=web_url(person.get("profile_pic_url")), ts=int(post.get("taken_at") or 0),
-        text=(dig(post, "caption", "text") or "").strip(), likes=post.get("like_count") or 0,
+        text=(dig(post, "caption", "text") or "".join(f.get("plaintext") or "" for f in dig(info, "text_fragments", "fragments") or [])).strip(), likes=post.get("like_count") or 0,
         reposts=(info.get("repost_count") or 0) + (info.get("quote_count") or 0), replies=info.get("direct_reply_count") or 0,
         liked=bool(post.get("has_liked")), reposted=bool(share.get("is_reposted_by_viewer")), media=media,
         link=convert_link(info.get("link_preview_attachment")), quote=as_quote(quoted) if quoted else None,
-        is_reply=bool(info.get("is_reply") or info.get("reply_to_author")))
+        is_reply=bool(info.get("is_reply") or info.get("reply_to_author")), reply_to=answered(dig(info, "reply_to_author", "username"), user),
+        pinned=bool(dig(info, "pinned_post_info", "is_pinned_to_profile")))
 
 
 def convert_media(m):

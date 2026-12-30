@@ -64,7 +64,7 @@ const nameHtml = (p) => `<button class="name" data-do="person" data-id="${esc(pe
 
 function postHtml(p, why = "") {
   return `<article class="post ${p.net}" data-post="${esc(p.id)}"><div class="rail"><button data-do="person" data-id="${esc(personId(p))}" aria-label="Страница: ${esc(p.name)}">${avatarHtml(p)}</button></div>
-    <div class="body">${p.by ? `<p class="meta">Репост: ${esc(p.by)}</p>` : ""}${why ? `<p class="meta">${esc(why)}</p>` : ""}
+    <div class="body">${p.by ? `<p class="meta">Репост: ${esc(p.by)}</p>` : ""}${p.reply_to ? `<p class="meta">Ответ для ${inline(`data-do="person" data-id="${p.net}:@${esc(p.reply_to)}"`, `@${p.reply_to}`)}</p>` : ""}${why ? `<p class="meta">${esc(why)}</p>` : ""}
       <div class="by">${nameHtml(p)}<span class="net">${esc(NETS[p.net].name)}</span><span class="time">${ago(p.ts)}</span></div>
       ${textBlock(p.id, p.net, p.text, p.lang)}${mediaHtml(p)}${extrasHtml(p)}${actsHtml(p)}</div></article>`;
 }

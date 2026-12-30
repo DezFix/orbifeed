@@ -77,16 +77,22 @@ def host(url):
 def new_post(net, key, **fields):
     post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0, "at": 0,
             "text": "", "likes": 0, "reposts": 0, "replies": 0, "liked": False, "reposted": False, "by": "",
-            "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "conv": ""}
+            "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "reply_to": "", "pinned": False, "conv": ""}
     post.update(fields)
     return post
 
 
 def new_person(net, user, **fields):
     person = {"id": f"{net}:@{user}", "net": net, "user": user, "url": "", "name": user, "avatar": "", "banner": "", "about": "",
-              "followers": 0, "follows": None, "following": False, "follows_you": False, "closed": False}
+              "followers": 0, "follows": None, "following": False, "follows_you": False, "closed": False,
+              "verified": False, "posts": None, "place": "", "site": "", "joined": 0, "pinned": [], "highlights": False}
     person.update(fields)
     return person
+
+
+def answered(to, user):
+    """Кому это ответ. Продолжение собственного поста ответом не считаем."""
+    return to if to and to.lower() != user.lower() else ""
 
 
 def as_quote(post):

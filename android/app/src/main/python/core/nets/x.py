@@ -2,7 +2,7 @@
 import html
 from datetime import datetime
 
-from .base import as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
+from .base import answered, as_quote, clean_link, dig, documents, host, new_person, new_post, safely, walk, web_url
 
 CONFIG = {
     "id": "x", "name": "X", "limit": 280, "color": "#1d5fb8", "dark": "#7db2f5",
@@ -16,13 +16,16 @@ CONFIG = {
     "publish": "https://x.com/intent/post?text={text}",
     "reply": "https://x.com/intent/post?in_reply_to={key}&text={text}",
     "profile": "https://x.com/{user}",
+    # Вкладки на странице человека: конец адреса настоящей страницы. flag — показывать, только если это есть у человека
+    "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/with_replies", "flag": ""},
+             {"id": "highlights", "name": "Лучшее", "path": "/highlights", "flag": "highlights"}, {"id": "media", "name": "Медиа", "path": "/media", "flag": ""}],
     "search": {"p": "https://x.com/search?q={text}&f=top", "u": "https://x.com/search?q={text}&f=user"},
     # Адреса, которые приложение открывает у себя: пост и человек
     "post_link": r"^/[^/]+/status/(\d+)",
     "person_link": r"^/(?!(?:home|explore|search|notifications|messages|settings|i|intent|compose|hashtag|share|login|tos|privacy|jobs)(?:/|$))(\w{1,15})/?$",
     "short_codes": False,
     # Какие ответы страницы читать
-    "capture": "/graphql/[^/]+/(HomeTimeline|HomeLatestTimeline|TweetDetail|UserTweets|UserByScreenName|NotificationsTimeline|SearchTimeline)",
+    "capture": "/graphql/[^/]+/(HomeTimeline|HomeLatestTimeline|TweetDetail|UserTweets|UserMedia|UserHighlightsTweets|UserByScreenName|NotificationsTimeline|SearchTimeline)",
     "exact": True,
     "marker": ["tweet_results", "followers_count", "notification_icon"],
     # Обе ленты живут на одной странице, во вкладках
@@ -106,13 +109,23 @@ def convert_person(u):
     about = dig(u, "profile_bio", "description") or old.get("description") or ""
     for link in dig(old, "entities", "description", "urls") or []:
         about = about.replace(link.get("url") or "\0", clean_link(link.get("expanded_url")))
+    born = dig(u, "core", "created_at") or old.get("created_at")
     ties = u.get("relationship_perspectives") or old
     return new_person(
         "x", user, url=f"https://x.com/{user}", name=html.unescape(dig(u, "core", "name") or old.get("name") or user),
         avatar=web_url(dig(u, "avatar", "image_url") or old.get("profile_image_url_https")).replace("_normal.", "_400x400."),
-        banner=web_url(old.get("profile_banner_url")), about=html.unescape(about), followers=old["followers_count"] or 0,
+        banner=big_banner(web_url(old.get("profile_banner_url"))), about=html.unescape(about), followers=old["followers_count"] or 0,
         follows=old.get("friends_count"), following=bool(ties.get("following")), follows_you=bool(ties.get("followed_by")),
-        closed=bool(dig(u, "privacy", "protected") or old.get("protected")))
+        closed=bool(dig(u, "privacy", "protected") or old.get("protected")),
+        verified=bool(u.get("is_blue_verified") or dig(u, "verification", "verified") or old.get("verified")),
+        posts=old.get("statuses_count"), place=html.unescape(dig(u, "location", "location") or (old.get("location") if isinstance(old.get("location"), str) else "") or ""),
+        site=clean_link(dig(old, "entities", "url", "urls", 0, "expanded_url")), joined=moment({"created_at": born}) if born else 0,
+        pinned=[f"x:{i}" for i in old.get("pinned_tweet_ids_str") or []],
+        highlights=bool(int(dig(u, "highlights_info", "highlighted_tweets") or 0)))
+
+
+def big_banner(url):
+    return f"{url}/1500x500" if url.startswith("https://pbs.twimg.com/profile_banners/") and url.count("/") == 5 else url
 
 
 def notices(text):
@@ -192,6 +205,7 @@ def convert(tweet, nested=False):
         reposts=(old.get("retweet_count") or 0) + (old.get("quote_count") or 0), replies=old.get("reply_count") or 0,
         liked=bool(old.get("favorited")), reposted=bool(old.get("retweeted")), media=media, link=link, poll=poll,
         quote=as_quote(quoted) if quoted else None, is_reply=bool(old.get("in_reply_to_status_id_str")),
+        reply_to=answered(old.get("in_reply_to_screen_name"), user),
         conv=old.get("conversation_id_str") or "")
 
 

@@ -160,10 +160,18 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 /* Люди, поиск, уведомления */
 .rail button { position: relative; display: block; border-radius: 50%; }
 .name { min-width: 0; overflow: hidden; } .name strong { display: block; }
-.person { padding: 16px; border-bottom: 1px solid var(--line); } .phead { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
-.phead > div { min-width: 0; overflow-wrap: anywhere; }
-.phead .ava { flex: none; width: 72px; height: 72px; font-size: 28px; box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--net); margin: 6px; }
-.pbuttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; } .pbuttons button { flex: 1; }
+.person { padding: 0 16px 14px; } .person > h2 { overflow-wrap: anywhere; font-size: 23px; } .person > .tx, .facts, .counts { margin-top: 10px; }
+.cover { margin: 0 -16px; aspect-ratio: 3; background: var(--panel); overflow: hidden; } .cover:empty { aspect-ratio: auto; height: 76px; } .cover button { display: block; width: 100%; height: 100%; } .cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.phead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: -44px 0 8px; } .phead > button { flex: none; border-radius: 50%; }
+.phead .ava { flex: none; display: grid; width: 88px; height: 88px; font-size: 34px; box-shadow: 0 0 0 4px var(--bg); }
+.pbuttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 54px; min-width: 0; } .pbuttons .iconbtn { margin: 0; background: var(--panel); }
+.tick { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: 6px; border-radius: 50%; background: var(--net); color: var(--on); vertical-align: -2px; } .tick .icon { width: 14px; height: 14px; stroke-width: 3; }
+.you { margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: var(--panel); white-space: nowrap; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); font-size: 15px; } .facts > * { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; } .facts .icon { width: 18px; height: 18px; } .facts button { min-height: 32px; color: var(--focus); }
+.counts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-bottom: 0; } .counts > div { display: flex; flex-direction: column; } .counts dd { margin: 0; font-weight: 600; font-size: 17px; } .counts dt { color: var(--muted); font-size: 14px; }
+.ptabs { position: sticky; top: 0; z-index: 1; display: flex; overflow-x: auto; scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--line); }
+.ptabs button { flex: 1 0 auto; min-height: 48px; padding: 0 14px; text-align: center; color: var(--muted); font-size: 15px; font-weight: 600; box-shadow: inset 0 0 0 var(--net); } .ptabs button[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -3px 0 var(--net); }
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; } .gallery button { position: relative; aspect-ratio: 1; background: var(--panel); overflow: hidden; } .gallery img { display: block; width: 100%; height: 100%; object-fit: cover; } .gallery .tag { left: 6px; bottom: 6px; }
 .find { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .who { justify-content: flex-start; } .who .ava, .notice .ava { flex: none; box-shadow: none; } .who > span:last-child, .notice > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .cut { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -197,5 +205,4 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 
 .gpl { flex: none; width: 64px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; } .row .gpl { color: #b32025; } .phone[data-theme="dark"] .row .gpl { color: #ff9a96; }
 .about { display: flex; align-items: center; gap: 16px; padding: 20px 16px 8px; } .about img { border-radius: 22px; }
-.banner { display: block; width: 100%; aspect-ratio: 3; object-fit: cover; background: var(--panel); }
 .news { margin: 6px 0; padding-left: 20px; } .news li { margin: 6px 0; }

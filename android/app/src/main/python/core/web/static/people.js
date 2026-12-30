@@ -26,25 +26,51 @@ function codeToId(code) {
 }
 
 // ---------- Страница человека ----------
-async function loadPerson(id, failed = false) {
-  const got = await api(`person/${encodeURIComponent(id)}`);
+// what: «x:@имя» или вкладка «x:@имя/media»
+const baseOf = (what) => what.split("/")[0];
+const personTab = (what) => what.split("/")[1] || "";
+async function loadPerson(what, failed = false) {
+  const got = await api(`person/${encodeURIComponent(what)}`);
   remember(got.posts);
-  if (current()?.name !== "person" || current().arg !== id) return;
-  state.person = { id, ...got, failed };
+  if (current()?.name !== "person" || current().arg !== what) return;
+  state.person = { id: what, ...got, failed };
   render();
 }
-function personScreen(id) {
-  const known = state.person?.id === id ? state.person : { person: null, posts: [] };
-  const net = id.split(":")[0], user = id.split("@")[1], name = NETS[net].name;
+function personScreen(what) {
+  const id = baseOf(what), tab = personTab(what), net = id.split(":")[0], user = id.split("@")[1], name = esc(NETS[net].name);
+  const known = state.person && baseOf(state.person.id) === id ? state.person : { person: null, posts: [] };
   const seen = [...state.posts.values()].find((p) => personId(p).toLowerCase() === id.toLowerCase());
   const p = known.person || { net, user, name: seen?.name || user, avatar: seen?.avatar || "", about: "", followers: null };
-  const busy = visiting.has(id), page = paging.get(id), hidden = prefs.mutedUsers.includes(id.toLowerCase());
-  const facts = [p.followers != null && `${short(p.followers)} читают`, p.follows != null && `${short(p.follows)} в подписках`, p.follows_you && "Читает вас"].filter(Boolean);
-  return { title: "Профиль", html: `${p.banner ? `<img class="banner" src="${esc(p.banner)}" alt="">` : ""}<div class="person ${net}"><div class="phead">${avatarHtml(p)}<div><h2>${esc(p.name)}</h2><small>@${esc(p.user)} в ${esc(name)}</small></div></div>
-      ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<p class="meta">${facts.join(", ")}</p>` : ""}${p.closed ? `<p class="meta">Закрытый аккаунт</p>` : ""}
-      <div class="pbuttons"><button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button>
-        <button class="secondary" data-do="mute" data-id="${esc(id)}">${hidden ? "Вернуть в ленту" : "Скрыть из ленты"}</button></div></div>
-    ${known.posts.map((x) => postHtml(x)).join("")}<p class="empty">${busy ? "Загружаем посты" : known.failed && !known.posts.length ? `${esc(name)} не показал эту страницу. <button class="inline" data-do="retry">Повторить</button>` : page?.busy ? "Загружаем ещё" : !known.posts.length ? "Постов пока нет." : page?.end ? `Больше постов ${esc(name)} не показал. <button class="inline" data-do="moreAgain">Проверить ещё раз</button>` : ""}</p>` };
+  const busy = visiting.has(what), page = paging.get(what), posts = known.id === what ? known.posts : [];
+  const picture = (key, url, label, inner) => {
+    if (!url) return inner;
+    MEDIA.set(key, { media: [{ type: "photo", url, alt: "" }], name: `${net}_${p.user}` });
+    return `<button data-do="media" data-key="${esc(key)}" data-i="0" aria-label="${label}">${inner}</button>`;
+  };
+  const host = p.site && p.site.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  const facts = [p.place && `<span>${icon("pin")}${esc(p.place)}</span>`,
+    host && `<button data-do="link" data-url="${esc(p.site)}">${icon("chain")}<span>${esc(host.slice(0, 40))}</span></button>`,
+    p.joined && `<span>${icon("date")}В ${name} с ${esc(new Date(p.joined * 1000).toLocaleDateString("ru", { day: "numeric", month: "long", year: "numeric" }))}</span>`,
+    p.closed && `<span>${icon("shield")}Закрытый аккаунт</span>`].filter(Boolean);
+  const counts = [["Посты", p.posts], ["Подписки", p.follows], ["Читатели", p.followers]].filter(([, n]) => n != null);
+  const tabs = NETS[net].tabs.filter((t) => !t.flag || p[t.flag] || t.id === tab);
+  const list = tab === "media" ? `<div class="gallery">${posts.map(tilesHtml).join("")}</div>` : posts.map((x) => postHtml(x, x.pin ? "Закреплённый пост" : "")).join("");
+  return { title: esc(p.name), html: `<div class="person ${net}"><div class="cover">${picture(`${id}!b`, p.banner, "Открыть обложку", p.banner ? `<img src="${esc(p.banner)}" alt="">` : "")}</div>
+      <div class="phead">${picture(`${id}!a`, p.avatar, "Открыть фото профиля", avatarHtml(p))}<div class="pbuttons">
+        <button class="iconbtn" data-do="personMenu" data-id="${esc(id)}" aria-label="Ещё">${icon("more")}</button>
+        <button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button></div></div>
+      <h2>${esc(p.name)}${p.verified ? `<span class="tick" role="img" aria-label="Подтверждённый аккаунт">${icon("check")}</span>` : ""}</h2>
+      <small>@${esc(p.user)} в ${name}${p.follows_you ? `<span class="you">Читает вас</span>` : ""}</small>
+      ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<div class="facts">${facts.join("")}</div>` : ""}
+      ${counts.length ? `<dl class="counts">${counts.map(([t, n]) => `<div><dd>${short(n)}</dd><dt>${t}</dt></div>`).join("")}</dl>` : ""}</div>
+    <div class="ptabs ${net}" role="group" aria-label="Что показать">${tabs.map((t) => `<button data-do="personTab" data-id="${esc(t.id ? `${id}/${t.id}` : id)}" aria-pressed="${t.id === tab}">${esc(t.name)}</button>`).join("")}</div>
+    ${list}<p class="empty">${busy ? "Загружаем" : known.failed && !posts.length ? `${name} не показал эту страницу. <button class="inline" data-do="retry">Повторить</button>` : page?.busy ? "Загружаем ещё" : !posts.length ? "Здесь пока пусто." : page?.end ? `Больше ${name} ничего не показал. <button class="inline" data-do="moreAgain">Проверить ещё раз</button>` : ""}</p>` };
+}
+// Вкладка «Медиа»: сетка снимков, нажатие открывает просмотр
+function tilesHtml(p) {
+  MEDIA.set(p.id, { media: p.media, name: `${p.net}_${p.user}` });
+  return p.media.map((m, i) => `<button data-do="media" data-key="${esc(p.id)}" data-i="${i}" aria-label="${m.type === "photo" ? "Открыть фото" : "Смотреть видео"}: ${esc(m.alt || p.text.slice(0, 60) || "без описания")}">
+    <img src="${esc(m.type === "photo" ? sized(m.url, "small") : m.poster)}" alt="" loading="lazy">${m.type === "photo" ? "" : `<span class="tag">${m.type === "gif" ? "GIF" : m.sec ? clock(m.sec) : "Видео"}</span>`}</button>`).join("");
 }
 
 // ---------- Поиск ----------
@@ -148,7 +174,7 @@ function sent({ id: net, ok, clicked }) {
 const peopleActions = {
   tag: (d) => { search.kind = "p"; go("search"); runSearch(d.text); $("#q").value = d.text; },
   person: (d) => {
-    if (current()?.name === "person" && current().arg === d.id) return;
+    if (current()?.name === "person" && baseOf(current().arg).toLowerCase() === d.id.toLowerCase()) return $("#sheet").hidden || closeSheet();
     if (!$("#sheet").hidden) closeSheet();
     state.person = null;
     paging.delete(d.id);
@@ -156,6 +182,25 @@ const peopleActions = {
     go("person", d.id);
     loadPerson(d.id);
   },
+  personTab: (d) => {
+    if (current().arg === d.id) return;
+    const s = $("#screen"), edge = $(".person").offsetHeight;
+    state.scroll[`person:${d.id}`] = Math.min(s.scrollTop, edge); // шапка остаётся там же, список начинается сверху
+    current().arg = d.id;
+    paging.delete(d.id);
+    visit(d.id);
+    render();
+    refocus(`.ptabs [data-id="${CSS.escape(d.id)}"]`);
+    loadPerson(d.id);
+  },
+  personMenu: (d) => {
+    const net = d.id.split(":")[0], user = d.id.split("@")[1], url = NETS[net].profile.replace("{user}", encodeURIComponent(user));
+    const line = (attrs, ic, text) => `<button class="line" ${attrs}>${icon(ic)}<span>${text}</span></button>`;
+    openSheet(sheetHead(`@${esc(user)}`) + line(`data-do="share" data-url="${esc(url)}"`, "out", "Поделиться ссылкой") + line(`data-do="copyLink" data-url="${esc(url)}"`, "copy", "Скопировать ссылку") +
+      line(`data-do="mute" data-id="${esc(d.id)}"`, "close", prefs.mutedUsers.includes(d.id.toLowerCase()) ? "Вернуть в ленту" : "Скрыть из ленты") +
+      line(`data-do="personSite" data-net="${net}" data-url="${esc(url)}"`, "next", `Открыть на сайте ${esc(NETS[net].name)}`));
+  },
+  personSite: (d) => { closeSheet(); Native.page(d.net, d.url); },
   moreAgain: () => { paging.delete(current().arg); maybeMore(true); render(); },
   retry: () => { const id = current().arg; visit(id); render(); },
   follow: (d) => {
@@ -188,6 +233,6 @@ const peopleActions = {
 };
 function setFollow(id, on) {
   api("followed", { id, on });
-  const p = state.person?.id === id && state.person.person;
+  const p = state.person && baseOf(state.person.id) === id && state.person.person;
   if (p && p.following !== on) { p.following = on; p.followers = Math.max(0, p.followers + (on ? 1 : -1)); render(); }
 }

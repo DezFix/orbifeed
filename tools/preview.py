@@ -61,9 +61,13 @@ if __name__ == "__main__":
             tweet("403", "Смотрите https://x.com/anna_demo/status/404 и https://x.com/anna_demo", when=now, quoted_status_result={"result": tweet("101", "Цитата")})]
     server.ingest("x", "HomeLatestTimeline", "", "", "", x_body(*rich))
     human = lambda user, name, on=False: {"rest_id": user, "core": {"name": name, "screen_name": user}, "avatar": {"image_url": shots[1]}, "relationship_perspectives": {"following": on, "followed_by": True},
-                                "legacy": {"followers_count": 12800, "friends_count": 310, "description": "Фотографирую море. Пишу о прогулках и о @olga"}}
+                                "is_blue_verified": True, "highlights_info": {"highlighted_tweets": "2"},
+                                "legacy": {"followers_count": 12800, "friends_count": 310, "statuses_count": 4521, "location": "Одесса", "created_at": "Tue Mar 03 10:00:00 +0000 2015", "pinned_tweet_ids_str": ["402"],
+                                           "profile_banner_url": shots[0], "entities": {"url": {"urls": [{"expanded_url": "https://marina.example/photo"}]}}, "description": "Фотографирую море. Пишу о прогулках и о @olga"}}
     server.ingest("x", "UserByScreenName", "", "", "x:@marina_demo", json.dumps({"user": {"result": human("marina_demo", "Марина")}}))
     server.ingest("x", "UserTweets", "", "", "x:@marina_demo", x_body(*rich))
+    server.ingest("x", "UserMedia", "", "", "x:@marina_demo/media", x_body(*rich))
+    server.ingest("x", "UserTweetsAndReplies", "", "", "x:@marina_demo/replies", x_body(tweet("405", "Спасибо, очень красиво!", when=now, legacy={"in_reply_to_status_id_str": "9", "in_reply_to_screen_name": "anna_demo"})))
     server.ingest("x", "SearchTimeline", "", "", "x:?u:море", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}")}} for i in range(4)]))
     server.ingest("x", "SearchTimeline", "", "", "x:?p:море", x_body(*rich))
     server.ingest("t", "", "", "", "t:?u:море", t_body(thread("302")))
