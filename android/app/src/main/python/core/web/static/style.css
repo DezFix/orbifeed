@@ -136,7 +136,7 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 .steps span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); } .steps .done { background: var(--ink); }
 .wbody { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 20px 0; }
 .wbody h1 { font-size: 32px; } .wbody > p { color: var(--muted); }
-.braid { width: 100%; height: 330px; }
+.braid { width: 100%; height: clamp(130px, 36vh, 330px); flex: none; }
 .braid path { fill: none; stroke: var(--net); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1; animation: draw 1.5s ease-in-out both; }
 .braid circle { fill: var(--net); stroke: var(--bg); stroke-width: 5; transform-box: fill-box; transform-origin: center; animation: pop .4s cubic-bezier(.3, 1.5, .5, 1) both; animation-delay: var(--d); }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

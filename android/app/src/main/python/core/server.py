@@ -1,6 +1,7 @@
 """Ядро приложения: Flask внутри телефона. Доступен только самому приложению."""
 import hmac
 import json
+import logging
 import os
 import threading
 
@@ -115,6 +116,7 @@ def post_info(post_id):
 def start(data_dir, key, port=0):
     from werkzeug.serving import make_server
     global store
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # адреса с ключом не должны попадать в журнал
     store = Store(os.path.join(data_dir, "feed.db"))
     server = make_server("127.0.0.1", port, create_app(key), threaded=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
