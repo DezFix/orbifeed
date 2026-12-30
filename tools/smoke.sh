@@ -22,6 +22,9 @@ WAIT=20 tap "Threads"; shot 4-login-threads
 tap "Закрыть"
 tap "Войти позже"; shot 5-feed
 tap "Настройки"; shot 6-settings
+tap "Браузер"
+WAIT=15 tap "Списки блокировки"; shot 7-browser
+tap "Защита на этом сайте"; shot 8-shield
 adb logcat -d > shots/full.txt
 grep -E "onefeed *:|python.std|FATAL|chromium.*ERROR" shots/full.txt | tail -40
 [ -n "$ready" ] || { echo "Экраны не открылись"; fail=1; }

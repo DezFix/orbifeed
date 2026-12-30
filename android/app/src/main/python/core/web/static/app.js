@@ -73,7 +73,7 @@ const screens = {
     if (opts) return `<div class="setting tall"><strong id="l-${k}">${label}</strong>${small}<div class="choice" role="group" aria-labelledby="l-${k}">${Object.entries(opts).map(([v, t]) =>
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
-  }).join("") }),
+  }).join("") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
   post: (id) => {
     const t = state.thread?.post?.id === id ? state.thread : { post: state.posts.get(id), comments: [], loading: true };
     return { title: "Пост", html: postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + t.comments.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
