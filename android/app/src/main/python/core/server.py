@@ -26,7 +26,7 @@ def nets_json():
 
 def create_app(key):
     app = Flask(__name__, static_folder=os.path.join(WEB, "static"), template_folder=WEB)
-    app.json.sort_keys = False  # порядок сетей задаёт core/nets
+    app.jinja_env.policies["json.dumps_kwargs"] = {"sort_keys": False}  # порядок сетей задаёт core/nets
 
     @app.before_request
     def guard():
