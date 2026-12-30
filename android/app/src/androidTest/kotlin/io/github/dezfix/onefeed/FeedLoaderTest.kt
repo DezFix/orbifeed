@@ -81,7 +81,7 @@ class FeedLoaderTest {
     @Test fun repeatsWhenThereIsNoAnswer() {
         serve { path, n -> if ("Latest" in path && n == 1) null else 200 to POSTS }
         assertEquals("subs done", load("subs"))
-        assertEquals(2, asked.count { it == "/home" })
+        assertEquals("$asked\n${Log.text()}", 2, asked.count { it == "/home" })
     }
 
     @Test fun emptyAnswerIsNotAnError() {

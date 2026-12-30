@@ -56,7 +56,11 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     /** Отменяет ожидание прошлой задачи и запускает новую. */
     fun start(url: String?): Int {
         job++
-        if (url != null) web.loadUrl(url)
+        if (url != null) {
+            // Пока новая страница грузится, команды попадают ещё на старую: помечаем её, чтобы она не отвечала за новую
+            web.evaluateJavascript("window.__old = true", null)
+            web.loadUrl(url)
+        }
         return job
     }
 
@@ -72,7 +76,7 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     fun poll(id: Int, call: String, tries: Int, done: (Boolean) -> Unit) {
         if (id != job) return
         if (tries == 0) return done(false)
-        web.evaluateJavascript("(() => { try { return $call } catch { return 'wait' } })()") { answer ->
+        web.evaluateJavascript("(() => { try { return window.__old ? 'wait' : $call } catch { return 'wait' } })()") { answer ->
             if (id != job) return@evaluateJavascript
             if (answer == "\"done\"") done(true) else main.postDelayed({ poll(id, call, tries - 1, done) }, 500)
         }
