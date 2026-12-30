@@ -1,0 +1,170 @@
+package io.github.dezfix.onefeed
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.net.http.SslError
+import android.view.Gravity
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
+
+/**
+ * Окно поверх ленты. Для соцсети ([net] задан) это вход и настоящие страницы сети,
+ * для остальных ссылок это браузер с блокировкой рекламы и отдельными куками.
+ */
+@SuppressLint("SetJavaScriptEnabled", "SetTextI18n")
+class Panel(private val activity: Activity, private val net: Net?, private val blocker: Blocker, private val prefs: () -> Prefs,
+            private val onPage: (Panel) -> Unit, private val onClosed: () -> Unit) {
+    private val blocked = java.util.Collections.synchronizedMap(LinkedHashMap<String, Int>())
+    private val ownProfile = net == null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    @Volatile private var page: String? = null
+    @Volatile private var allowedSite: String? = null
+    private var files: ValueCallback<Array<Uri>>? = null
+
+    val web = WebView(activity)
+    private val title = TextView(activity).apply { setTextColor(Color.WHITE); textSize = 16f; maxLines = 1; setPadding(8, 0, 8, 0) }
+    private val shield = barButton("0", "Защита на этом сайте") { showBlocked() }
+    val view = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(Color.WHITE)
+        isClickable = true
+        addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(activity.getColor(R.color.ink))
+            addView(barButton("✕", "Закрыть") { close() })
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            if (net == null) addView(shield)
+        }, LinearLayout.LayoutParams(-1, -2))
+        addView(FrameLayout(activity).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }, LinearLayout.LayoutParams(-1, 0, 1f))
+    }
+
+    init {
+        if (ownProfile) WebViewCompat.setProfile(web, PROFILE)
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            if (net == null) { builtInZoomControls = true; displayZoomControls = false; useWideViewPort = true; loadWithOverviewMode = true }
+        }
+        // Странице входа могут понадобиться куки её проверки на бота, обычным сайтам сторонние куки не даём
+        jar().setAcceptThirdPartyCookies(web, net != null)
+        web.webViewClient = Client()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(v: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                files?.onReceiveValue(null)
+                files = callback
+                return try { activity.startActivityForResult(params.createIntent(), PICK_FILE); true } catch (_: Exception) { files = null; false }
+            }
+        }
+    }
+
+    private fun jar(): CookieManager = if (ownProfile) ProfileStore.getInstance().getOrCreateProfile(PROFILE).cookieManager else CookieManager.getInstance()
+
+    fun open(url: String) { web.loadUrl(secure(url)) }
+
+    fun filePicked(result: Int, data: Intent?) {
+        files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
+        files = null
+    }
+
+    fun back() { if (web.canGoBack()) web.goBack() else close() }
+
+    fun close() {
+        files?.onReceiveValue(null)
+        files = null
+        web.stopLoading()
+        if (ownProfile && prefs().forget) {
+            val profile = ProfileStore.getInstance().getOrCreateProfile(PROFILE)
+            profile.cookieManager.removeAllCookies(null)
+            profile.webStorage.deleteAllData()
+            web.clearCache(true)
+        }
+        onClosed()
+        web.destroy()
+    }
+
+    private fun secure(url: String) = if (prefs().https && url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
+
+    private fun barButton(text: String, label: String, action: () -> Unit) = Button(activity, null, android.R.attr.borderlessButtonStyle).apply {
+        this.text = text
+        contentDescription = label
+        setTextColor(Color.WHITE)
+        textSize = 17f
+        minWidth = 0
+        minimumWidth = (52 * resources.displayMetrics.density).toInt()
+        setOnClickListener { action() }
+    }
+
+    private fun showBlocked() {
+        val site = page?.let { Uri.parse(it).host }.orEmpty()
+        val open = allowedSite == site
+        val list = synchronized(blocked) { blocked.entries.joinToString("\n") { "${it.key}: ${it.value}" } }
+        AlertDialog.Builder(activity)
+            .setTitle("Защита на $site")
+            .setMessage(if (!prefs().adblock) "Блокировка выключена в настройках." else if (open) "Для этого сайта защита выключена до закрытия окна." else if (list.isEmpty()) "Пока ничего не заблокировано." else "Заблокированы запросы к адресам:\n\n$list")
+            .setPositiveButton("Готово", null)
+            .apply {
+                if (prefs().adblock) setNeutralButton(if (open) "Включить защиту" else "Выключить для сайта") { _, _ -> allowedSite = if (open) null else site; web.reload() }
+            }.show()
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            if (request.url.scheme != "http" && request.url.scheme != "https") return true // приложения из страниц не запускаем
+            val safe = secure(url)
+            if (request.isForMainFrame && safe != url) { view.loadUrl(safe); return true }
+            return false
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (net != null || !prefs().adblock || request.isForMainFrame) return null
+            val current = page
+            if (current != null && Uri.parse(current).host == allowedSite) return null
+            if (!blocker.blocks(request.url, current)) return null
+            synchronized(blocked) { blocked.merge2(request.url.host!!) }
+            view.post { shield.text = synchronized(blocked) { blocked.values.sum() }.toString() }
+            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            page = url
+            synchronized(blocked) { blocked.clear() }
+            shield.text = "0"
+            title.text = net?.name ?: Uri.parse(url).host
+            onPage(this@Panel)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = onPage(this@Panel)
+        override fun onPageFinished(view: WebView, url: String) = onPage(this@Panel)
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) = handler.cancel()
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { onClosed(); return true }
+    }
+
+    private fun MutableMap<String, Int>.merge2(key: String) { this[key] = (this[key] ?: 0) + 1 }
+
+    companion object {
+        const val PICK_FILE = 7
+        private const val PROFILE = "browser"
+    }
+}
+
+class Prefs(val adblock: Boolean = true, val https: Boolean = true, val forget: Boolean = true, val inApp: Boolean = true, val hide: Boolean = false, val dark: Boolean = false)

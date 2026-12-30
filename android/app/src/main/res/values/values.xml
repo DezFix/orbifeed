@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Общая лента</string>
+    <color name="ink">#17242F</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:colorPrimaryDark">@color/ink</item>
+    </style>
+</resources>

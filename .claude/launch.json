@@ -2,5 +2,6 @@
   "version": "0.0.1",
   "configurations": [
     { "name": "mockup", "runtimeExecutable": "python", "runtimeArgs": ["mockup/app.py"], "port": 5057 }
+    ,{ "name": "screens", "runtimeExecutable": "python", "runtimeArgs": ["tools/preview.py"], "port": 5058 }
   ]
 }

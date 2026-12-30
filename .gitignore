@@ -6,5 +6,8 @@ local.properties
 *.apk
 *.jks
 *.keystore
+*.p12
+shots/
 .env
 cookies*.json
+android/app/src/main/assets/blocklist.txt

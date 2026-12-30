@@ -1,0 +1,63 @@
+name: Сборка
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", "tests/**", "tools/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Тесты ядра
+        run: |
+          pip install -q flask==3.1.2 pytest
+          python -m pytest -q tests
+      - name: Список блокировки
+        run: |
+          curl -fsSL --retry 3 -o /tmp/easylist.txt https://easylist.to/easylist/easylist.txt
+          curl -fsSL --retry 3 -o /tmp/easyprivacy.txt https://easylist.to/easylist/easyprivacy.txt
+          python tools/make_blocklist.py android/app/src/main/assets/blocklist.txt /tmp/easylist.txt /tmp/easyprivacy.txt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - name: Сборка APK
+        working-directory: android
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/key.p12"
+            export SIGNING_FILE="$RUNNER_TEMP/key.p12"
+          fi
+          gradle --no-daemon assembleRelease
+          rm -f "$RUNNER_TEMP/key.p12"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/one-feed.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: one-feed-apk, path: one-feed.apk, retention-days: 7, compression-level: 0 }
+      - name: Доступ к эмулятору
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Запуск на эмуляторе
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          script: bash tools/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: shots, retention-days: 7, if-no-files-found: ignore }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- http разрешён только ядру внутри телефона и сайтам, если пользователь выключил «Только защищённые сайты». Соцсетям всегда https. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">x.com</domain>
+        <domain includeSubdomains="true">twitter.com</domain>
+        <domain includeSubdomains="true">threads.com</domain>
+        <domain includeSubdomains="true">threads.net</domain>
+        <domain includeSubdomains="true">instagram.com</domain>
+    </domain-config>
+</network-security-config>
