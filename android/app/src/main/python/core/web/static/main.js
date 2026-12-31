@@ -105,14 +105,20 @@ function restScreen() {
   const list = visible(rest.list);
   return { title: "Остальные посты", html: list.map((p) => postHtml(p)).join("") + `<div class="empty end">${!rest.n ? "Загружаем посты" : rest.list.length >= rest.n ? `<button class="secondary wide" data-do="restMore">Показать ещё</button>` : list.length ? "<strong>Это всё</strong>" : "Здесь пока пусто."}</div>` };
 }
+const NO_NETS = "Сейчас загрузить неоткуда: войдите в соцсеть или подождите";
 const mainActions = {
   goRest: () => { Object.assign(rest, { list: [], n: 0 }); go("rest"); loadRest(PART); },
   restMore: () => loadRest(rest.n + PART),
   older: () => {
     const nets = feeding("subs").filter((n) => !stopped(n));
-    if (nets.length) deeper(nets, 10);
+    if (nets.length) deeper(nets, 10); else toast(NO_NETS);
   },
-  nextPart: () => { if (!nextPortion()) { paging.delete("me"); maybeMore(true); render(); } },
+  nextPart: () => {
+    if (nextPortion()) return;
+    paging.delete("me");
+    maybeMore(true);
+    if (paging.get("me")?.busy) render(); else toast(NO_NETS);
+  },
   taste: (d) => {
     signal(d.kind, d.id);
     sendSignals();
