@@ -98,7 +98,7 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         web.visibility = if (run) View.VISIBLE else View.INVISIBLE
         if (run) web.onResume() else web.onPause()
         main.removeCallbacks(old)
-        if (!run) main.postDelayed(old, 10 * 60_000L)
+        if (!run) main.postDelayed(old, KEEP)
     }
 
     /** Отменяет ожидание прошлой задачи и запускает новую. */
@@ -146,6 +146,8 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     fun after(id: Int, ms: Long, action: () -> Unit) { main.postDelayed({ if (id == job) action() }, ms) }
 
     companion object {
+        /** Сколько держим уснувшую страницу. onPause не останавливает её скрипты, поэтому сайт соцсети и во сне тратит батарею. */
+        private const val KEEP = 90_000L
         private val HEAVY = listOf(".mp4", ".m3u8", ".m4s", ".ts", ".woff", ".woff2")
         fun supported() = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)

@@ -106,13 +106,14 @@ const mutedHtml = () => !prefs.mutedUsers.length ? "" : `<h2 class="sub">Скр�
 
 const screens = {
   feed: () => {
-    const list = visible(state.lists[state.feed]);
+    const all = visible(state.lists[state.feed]), list = state.feed === "me" ? portion(all) : all;
     const busy = Object.values(state.busy).some(Boolean);
-    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><div class="empty" id="foot">${busy ? (list.length ? "Загружаем посты" : SKELETON) : list.length ? "" :
+    return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><div class="empty end" id="foot">${busy ? (list.length ? "Загружаем посты" : SKELETON) : list.length ? (isShort() ? endHtml() : "") :
       feeding(state.feed).length ? "Постов пока нет. Нажмите «Обновить»." : active().length ? "У подключённых сетей нет рекомендаций." : "Подключите хотя бы одну соцсеть."}</div>` };
   },
   notices: noticesScreen,
   mine: mineScreen,
+  rest: restScreen,
   person: personScreen,
   search: searchScreen,
   saved: () => ({ title: "Сохранённое", html: state.saved.map((p) => postHtml(p)).join("") ||
@@ -195,7 +196,7 @@ function patchList(full, at = whereNow()) {
   const old = new Map([...box.children].map((el) => [el.dataset.post, el]));
   let place = box.firstElementChild;
   list.forEach((p, i) => {
-    const why = feed === "me" && prefs.why ? p.why || NETS[p.net].why || `Из рекомендаций ${NETS[p.net].name}` : "";
+    const why = !prefs.why ? "" : feed === "me" ? p.why || NETS[p.net].why || `Из рекомендаций ${NETS[p.net].name}` : p.why || "";
     const { now, ...rest } = p;
     const sig = JSON.stringify([rest, why, prefs.counts]);
     let el = old.get(p.id);
@@ -221,7 +222,7 @@ function patchList(full, at = whereNow()) {
 
 // Дочитали почти до конца нарисованного: рисуем дальше. true — было что рисовать
 function growList() {
-  const s = $("#screen"), full = visible(state.lists[state.feed]), cut = state.cut[state.feed] || STEP;
+  const s = $("#screen"), all = visible(state.lists[state.feed]), full = state.feed === "me" ? portion(all) : all, cut = state.cut[state.feed] || STEP;
   if (cut >= full.length) return false;
   if (s.scrollTop + s.clientHeight > s.scrollHeight - 2400) { state.cut[state.feed] = cut + STEP; patchList(full); }
   return true;
@@ -253,7 +254,7 @@ function readPlace() {
   if (JSON.stringify(place) !== JSON.stringify(prefs.places[state.feed] ?? null)) savePlaces({ ...prefs.places, [state.feed]: place });
 }
 const videoWatcher = new IntersectionObserver((entries) => entries.forEach(({ target: v, intersectionRatio: r }) => {
-  const auto = v.dataset.kind === "gif" ? prefs.gifs : prefs.autoplay;
+  const auto = (v.dataset.kind === "gif" ? prefs.gifs : prefs.autoplay) && !Native.saver(); // в режиме экономии заряда — только по нажатию
   if (r < 0.2) v.pause();
   else if (r >= 0.6 && auto && v.paused && !view.open) {
     // Одновременно играет только одно видео, гифкам это не мешает
@@ -332,7 +333,11 @@ async function loadFeed(feed) {
   // Каждый раз просим с запасом, иначе догруженные посты не попадут в список. Чтобы найти место чтения, сразу берём больше
   let n = Math.max(!state.placed[feed] && prefs.keepPlace && prefs.places[feed] ? 300 : 100, state.lists[feed].length + 60), list;
   for (;;) {
-    list = await api(`feed/${feed}?n=${n}`);
+    if (feed === "subs" && isShort()) {
+      const [main, more] = await Promise.all([api(`feed/subs?part=main&n=${n}`), api("rest")]);
+      list = main;
+      picked.count = more.count;
+    } else list = await api(`feed/${feed}?n=${n}`);
     const here = (onFeed() && state.feed === feed && $("#list") && whereNow()) || state.at[feed] || { spots: [!state.placed[feed] && prefs.keepPlace && prefs.places[feed]].filter(Boolean) };
     // Нового пришло столько, что место чтения не поместилось: берём больше
     if (!here.spots.length || list.length < n || n >= 1500 || list.some((p) => p.id === here.spots[0].id)) break;
@@ -355,7 +360,7 @@ function steady(old, list) {
 }
 function refresh(force = false) {
   const nets = feeding(state.feed);
-  if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 10 * 60e3)) return;
+  if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < (Native.saver() ? 30 : 10) * 60e3)) return;
   state.fetched[state.feed] = Date.now();
   paging.delete(state.feed);
   nets.forEach((n) => { state.busy[n] = true; if (!stopped(n)) state.trouble[n] = ""; });
@@ -393,7 +398,9 @@ const events = {
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
-    if (!Object.values(state.busy).some(Boolean)) {
+    const left = Object.values(state.busy).filter(Boolean).length;
+    if (feed === "subs" && isShort()) await pickAfter(left);
+    if (!left) {
       state.first[feed] = false;
       // Человек сам нажал «Обновить» и должен увидеть ответ, даже если нового нет
       if (state.asked === feed && onFeed() && state.feed === feed && !state.fresh[feed].size && feeding(feed).every((n) => !state.trouble[n])) toast("Новых постов пока нет");
@@ -423,7 +430,13 @@ const events = {
     if (!p?.busy || --p.wait > 0) return;
     clearTimeout(p.timer);
     p.busy = false;
+    if (what === "subs" && isShort()) return deeperDone();
     p.empty = countOf(what) > p.len ? 0 : p.empty + 1;
+    if (what === "me" && isShort()) {
+      if (!nextPortion() && !nextPortion(true)) toast("Соцсети пока не прислали ничего нового");
+      p.end = false;
+      return onFeed() && render();
+    }
     if (p.empty >= 2) { p.end = true; if (what === "me" && !countOf(what)) toast("Соцсети пока не прислали ничего нового"); if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
     if (current()?.arg === what || (isMyList(what) && state.tab === "mine" && !current())) render();
     maybeMore();
@@ -520,7 +533,7 @@ const sheetHead = (t) => `<div class="sheethead"><h2>${t}</h2><button class="ico
 // ---------- Действия ----------
 const go = (name, arg) => { state.stack.push({ name, arg }); render(false); slide(1); $("#screen").focus(); };
 const copies = (id) => new Set([state.posts.get(id), ...state.lists.subs, ...state.lists.me, ...state.saved, state.thread?.post, ...(state.thread?.comments || []),
-  ...(state.person?.posts || []), ...search.posts].filter((p) => p?.id === id));
+  ...(state.person?.posts || []), ...search.posts, ...rest.list].filter((p) => p?.id === id));
 function mark(id, on) {
   for (const p of copies(id)) if (p.liked !== on) { p.liked = on; p.likes = Math.max(0, p.likes + (on ? 1 : -1)); }
   api("liked", { id, on });
@@ -539,12 +552,13 @@ const actions = {
   ...peopleActions,
   ...netActions,
   ...mineActions,
+  ...mainActions,
   translate: (d) => translateId(d.id),
   getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
   getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
   keepLang: (d) => { tr.shown.clear(); setPref("keepLangs", prefs.keepLangs.includes(d.lang) ? prefs.keepLangs.filter((l) => l !== d.lang) : [...prefs.keepLangs, d.lang]); render(); },
   dropLangs: async () => { await fetch("/api/langs", { method: "DELETE" }); resetEngine(); changeLang(); toast("Скачанные языки удалены"); },
-  fresh: () => { state.fresh[state.feed].clear(); drawFresh(); toTop(); },
+  fresh: () => { if (state.feed === "me") { picked.end = ""; render(); } state.fresh[state.feed].clear(); drawFresh(); toTop(); },
   tab: async (d) => {
     const dir = Math.sign(TABS.findIndex((t) => t[0] === d.to) - TABS.findIndex((t) => t[0] === state.tab));
     if (!dir && d.to === "feed") return toTop();
@@ -577,6 +591,8 @@ const actions = {
     if (current()?.name === "post" && current().arg === d.id) return;
     if (!$("#sheet").hidden) closeSheet();
     state.thread = null;
+    lookEnd();
+    signal("open", d.id);
     paging.delete(d.id);
     visitOnce(d.id, d.url || state.posts.get(d.id)?.url || "");
     go("post", d.id);
@@ -603,6 +619,7 @@ const actions = {
     openSheet(sheetHead("Пост") + line(`data-do="share" data-url="${esc(p.url)}"`, "out", "Поделиться ссылкой") + line(`data-do="copyLink" data-url="${esc(p.url)}"`, "copy", "Скопировать ссылку") +
       (t && isForeign(t) ? line(`data-do="menuTranslate" data-id="${id}"`, "translate", isTranslated(d.id, t) ? "Показать оригинал" : "Перевести") : "") +
       line(`data-do="person" data-id="${esc(who)}"`, "person", `Страница: ${esc(p.name)}`) +
+      line(`data-do="taste" data-kind="more" data-id="${id}"`, "spark", "Больше такого") + line(`data-do="taste" data-kind="less" data-id="${id}"`, "sliders", "Меньше такого") +
       line(`data-do="mute" data-id="${esc(who)}"`, "close", prefs.mutedUsers.includes(who.toLowerCase()) ? "Вернуть автора в ленту" : "Скрыть автора из ленты") +
       line(`data-do="original" data-id="${id}"`, "next", `Открыть на сайте ${esc(NETS[p.net].name)}`));
   },
@@ -637,6 +654,7 @@ const actions = {
   choose: (d) => {
     setPref(d.key, d.value); render();
     if (d.key === "ranker") loadAfterPrefs();
+    if (d.key === "pace") { paging.clear(); picked.end = ""; loadFeed("subs"); }
     refocus(`[data-key="${d.key}"][data-value="${d.value}"]`);
   },
   login: (d) => (isOpen(d.net) ? openLogin(d.net) : Native.login(d.net)),
@@ -704,6 +722,7 @@ let reading = false;
 function maybeMore(force = false) {
   const s = $("#screen");
   if (onFeed() && growList()) return;
+  if (onFeed() && isShort() && !force) return; // у ленты есть конец: дальше только по кнопке
   if (onFeed() && Object.values(state.busy).some(Boolean)) return; // сначала закончится обновление
   if (onFeed()) {
     const feed = state.feed;
@@ -726,8 +745,9 @@ function maybeMore(force = false) {
 }
 let placeTimer, moreTimer, scrolledAt = 0;
 $("#screen").addEventListener("scroll", () => {
-  if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) readPlace(); }, 300); }
+  if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) { readPlace(); lookStart(); } }, 300); }
   scrolledAt = Date.now();
+  if (signals.look) lookEnd();
   moreTimer ||= setTimeout(() => { moreTimer = 0; maybeMore(); }, 120);
 }, { passive: true });
 
@@ -736,6 +756,8 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { if (onFeed()) refresh(); return; }
   clearTimeout(placeTimer); // свернули сразу после листания: место ещё не прочитано
   if (onFeed() && state.placed[state.feed]) readPlace();
+  lookEnd();
+  sendSignals();
   flushPlaces();
 });
 

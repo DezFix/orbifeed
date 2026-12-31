@@ -324,11 +324,13 @@ class MainActivity : Activity() {
         if (request == Panel.PICK_FILE) panel?.filePicked(result, data)
     }
 
-    override fun onStart() { super.onStart(); ui.onResume(); lock.shown() }
-    override fun onStop() { super.onStop(); ui.onPause(); lock.hidden() }
+    // Свёрнутое приложение не должно ничего считать. Останавливаем скрипты всех окон, но не сразу: начатый пост или лайк успевает уйти
+    private val freeze = Runnable { ui.pauseTimers() }
+    override fun onStart() { super.onStart(); root.removeCallbacks(freeze); ui.resumeTimers(); ui.onResume(); lock.shown() }
+    override fun onStop() { super.onStop(); ui.onPause(); lock.hidden(); root.postDelayed(freeze, 30_000) }
     override fun onPause() { super.onPause(); CookieManager.getInstance().flush(); loaders.values.forEach { it.pause() }; postPages.values.forEach { it.onScreen(false) } }
     override fun onResume() { super.onResume(); postPages.values.forEach { it.onScreen(true) }; loaders.values.forEach { it.resume() }; if (prefs.updates) updater.checkIfOld() }
-    override fun onDestroy() { updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; actors.values.forEach { it.close() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { root.removeCallbacks(freeze); ui.resumeTimers(); updater.close(); loaders.values.forEach { it.close() }; postPages.values.forEach { it.destroy() }; actors.values.forEach { it.close() }; panel?.web?.destroy(); ui.destroy(); worker.shutdown(); super.onDestroy() }
 
     /** Команды от экранов. Доступны только странице ядра: в этом окне другие сайты не открываются. */
     inner class Bridge {
@@ -354,9 +356,12 @@ class MainActivity : Activity() {
                 if (net != null && paused(net)) done()
                 else if (page != null) scroll(page, SCROLLS, done = done)
                 else if (net != null && url != null) load(net, feed, url, 1) { done() } // страницу уже занял другой человек
+                else if (net != null && ":" !in feed && net.loggedIn() && NetPage.supported()) loader(net).let { l -> l.reopen(feed) { l.page?.takeIf { !paused(net) }?.let { scroll(it, SCROLLS, done = done) } ?: done() } }
                 else done()
             }
         }
+        /** Телефон в режиме экономии заряда. */
+        @JavascriptInterface fun saver(): Boolean = getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
         /** url нужен только посту, которого ещё нет в хранилище: он открыт по ссылке. */
         @JavascriptInterface fun visit(what: String, url: String) = main {
             val net = nets[what.substringBefore(":")] ?: return@main

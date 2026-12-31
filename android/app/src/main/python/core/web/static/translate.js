@@ -223,14 +223,14 @@ async function wantText(id) {
   }
   tr.working = false;
 }
-// Переводим заранее, примерно за экран до поста, чтобы при листании он был уже готов
+// Переводим заранее, примерно за пол-экрана до поста, чтобы при листании он был уже готов
 // again — проверить и те тексты, за которыми уже следим: появился новый язык
 let textWatcher, watched = new WeakSet();
 function watchTexts(again = false) {
   if (!prefs.translateAll) return;
   textWatcher ||= new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => {
     if (isIntersecting) wantText(target.dataset.tx); else tr.queue.delete(target.dataset.tx);
-  }), { root: $("#screen"), rootMargin: "900px 0px" });
+  }), { root: $("#screen"), rootMargin: "450px 0px" });
   document.querySelectorAll("#screen .tx").forEach((el) => {
     if (watched.has(el)) { if (!again) return; textWatcher.unobserve(el); }
     watched.add(el);

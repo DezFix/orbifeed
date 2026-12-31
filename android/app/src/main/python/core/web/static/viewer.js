@@ -182,7 +182,7 @@ $("#viewer").addEventListener("input", (e) => {
 document.addEventListener("visibilitychange", () => { if (document.hidden) document.querySelectorAll("video").forEach((v) => v.pause()); });
 
 const viewerActions = {
-  media: (d) => openViewer(d.key, d.i),
+  media: (d) => { if (!d.key.includes("!")) signal("media", d.key); openViewer(d.key, d.i); },
   closeViewer,
   playPause: () => { const v = videoEl(); if (v.paused) v.play().catch(() => {}); else v.pause(); },
   speed: () => {

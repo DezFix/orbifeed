@@ -114,6 +114,18 @@ class FeedLoaderTest {
         assertTrue("страница не проснулась", page.awake)
     }
 
+    @Test fun forgottenPageIsClosedAndOpensAgain() {
+        serve { _, _ -> 200 to POSTS }
+        assertEquals("me done", load("me"))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { loader!!.page!!.expired() }
+        assertTrue("страница осталась в памяти", loader!!.page == null)
+        val again = LinkedBlockingQueue<String>()
+        main.post { loader!!.reopen("subs") { again += "готово" } }
+        assertEquals("готово", again.poll(50, TimeUnit.SECONDS))
+        assertTrue(bodies.any { "Latest" in it.url } && loader!!.page != null)
+        assertTrue("лишнее сообщение об обновлении", states.isEmpty())
+    }
+
     @Test fun givesUpAfterAllTries() {
         serve { _, _ -> null }
         assertEquals("me failed", load("me", tries = 2))

@@ -26,6 +26,12 @@
     });
     return realOpen.call(this, method, url, ...rest);
   };
+  // Страницу никто не видит: её анимации только тратят батарею. События об их конце страница получает как обычно
+  try {
+    const still = new CSSStyleSheet();
+    still.replaceSync("*, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
+  } catch { /* старый WebView */ }
   // Первые посты иногда лежат прямо в коде страницы
   addEventListener("DOMContentLoaded", () => document.querySelectorAll('script[type="application/json"]').forEach((s) => send("embedded", 200, s.textContent)));
 })();

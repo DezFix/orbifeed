@@ -249,3 +249,6 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 .chips { display: flex; gap: 8px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x pan-y; }
 .chips button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--panel); font-size: 15px; } .chips button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
 .sets .note { padding-left: 26px; padding-right: 26px; }
+
+/* Конец ленты */
+.end strong { display: block; color: var(--ink); font-size: 18px; } .end .wide { color: var(--ink); max-width: 420px; }

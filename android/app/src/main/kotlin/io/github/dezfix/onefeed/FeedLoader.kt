@@ -10,22 +10,31 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
         private set
     private var wanted = ""
     private var attempt = 0
-    private var round = 0L
+    private val rounds = HashMap<String, Long>()
+    private var then: (() -> Unit)? = null
 
     fun refresh(feed: String, round: Long = System.currentTimeMillis()) {
+        then?.invoke()
+        then = null
         wanted = feed
-        this.round = round
+        rounds[feed] = round
         attempt = 0
         next()
+    }
+
+    /** Страницу уже закрыли, а человек листает дальше: открываем её снова. Посты продолжают прежнее обновление. */
+    fun reopen(feed: String, then: () -> Unit) {
+        refresh(feed, rounds[feed] ?: System.currentTimeMillis())
+        if (wanted.isEmpty()) then() else this.then = then
     }
 
     private fun next() {
         if (net.limits.blocked()) return finish(net.limits.state)
         if (attempt == tries) return finish("failed")
         attempt++
-        val p = page ?: makePage().also { page = it }
+        val p = page ?: makePage().also { page = it; it.expired = { it.destroy(); if (page === it) page = null } }
         p.feed = wanted
-        p.round = round
+        p.round = rounds[wanted] ?: 0L
         Log.add(net.name, "попытка $attempt, лента $wanted")
         val job = p.start(net.feedUrl(wanted))
         if (net.prepareJs.isNotEmpty()) p.poll(job, "(${net.prepareJs})(${quote(wanted)})", 200) { ok -> Log.add(net.name, if (ok) "вкладка выбрана" else "вкладка не найдена") }
@@ -44,7 +53,9 @@ class FeedLoader(private val net: Net, private val firstWait: Long = 45_000, pri
         val feed = wanted
         wanted = ""
         Log.add(net.name, "итог: $state")
-        status(feed, state)
+        val after = then
+        then = null
+        if (after != null) after() else status(feed, state)
     }
 
     /** Android закрыл страницу, чтобы освободить память. */

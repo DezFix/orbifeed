@@ -47,6 +47,13 @@ tap "Закрыть"
 tap "RSS"; adb shell input text "github.com/DezFix/orbifeed/releases.atom"; sleep 2; shot 4a-rss
 WAIT=12 tap "Добавить"
 tap "Открыть ленту"; sleep 4; shot 5-feed
+# Сколько процессора тратит неподвижная лента: приложение и все его окна
+spent() { adb shell 'for p in $(ps -A -o PID,NAME | grep -E "onefeed|webview" | while read a b; do echo $a; done); do cat /proc/$p/stat; done' | sed 's/.*) //' | awk '{ s += $12 + $13 } END { print s + 0 }'; }
+sleep 15; a=$(spent); sleep 30; b=$(spent)
+echo "Лента в покое: $(( (b - a) * 10 / 30 )) мс процессора в секунду" | tee shots/idle.txt
+adb shell input keyevent HOME; sleep 40; a=$(spent); sleep 30; b=$(spent)
+echo "Приложение свёрнуто: $(( (b - a) * 10 / 30 )) мс процессора в секунду" | tee -a shots/idle.txt
+adb shell am start -W -n io.github.dezfix.onefeed/.MainActivity; sleep 4; shot 5c-return
 tap "Поиск"; shot 5a-search
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 tap "Мой профиль"; shot 5b-mine

@@ -183,7 +183,7 @@ function sent({ id: net, ok, clicked, paused }) {
   if (!job) return;
   if (ok) {
     toast(job.key ? `Ответ отправлен в ${name}` : `Опубликовано в ${name}`);
-    if (!job.key) posted.set(net, job.text);
+    if (job.key) signal("reply", job.key); else posted.set(net, job.text);
     // Черновик больше не нужен, когда текст ушёл во все выбранные сети. Если где-то не вышло, он остаётся
     const waiting = !job.key && job.nets.some((n) => posted.get(n) !== job.text);
     if (!waiting && (drafts.get(job.key) || "").trim() === job.text) {
@@ -206,6 +206,7 @@ const peopleActions = {
     if (current()?.name === "person" && baseOf(current().arg).toLowerCase() === d.id.toLowerCase()) return $("#sheet").hidden || closeSheet();
     if (!$("#sheet").hidden) closeSheet();
     state.person = null;
+    signal("person", d.id);
     paging.delete(d.id);
     visitOnce(d.id);
     go("person", d.id);

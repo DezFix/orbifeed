@@ -1,6 +1,8 @@
 """Хранилище на телефоне: посты, комментарии, сохранённое, настройки."""
 import hashlib
 import json
+import math
+import re
 import sqlite3
 import threading
 import time
@@ -23,6 +25,22 @@ CREATE TABLE IF NOT EXISTS prefs(one INTEGER PRIMARY KEY CHECK(one = 1), data TE
 """
 
 
+PORTION = 40  # сколько постов в «Главном» за один заход
+WINDOW = 36 * 3600  # старше этого в «Главное» не берём
+# Чем внимательнее человек к посту, тем больше вес. Лайк, репост и сохранение считаются отдельно, по единице
+POINTS = {"shown": 0, "read": 0.3, "open": 0.5, "media": 0.3, "person": 0.4, "reply": 1, "more": 4, "less": -4}
+
+
+def who(p):
+    return p["net"], p["user"].lower()
+
+
+def same_text(p):
+    """Один и тот же текст в разных сетях или у разных авторов считаем одним постом."""
+    text = re.sub(r"https?://\S+|\W+", "", p["text"]).lower()
+    return text[:80] if len(text) > 30 else ""
+
+
 class Store:
     def __init__(self, path):
         self.lock = threading.RLock()
@@ -36,6 +54,11 @@ class Store:
             self.db.executescript("ALTER TABLE feeds ADD COLUMN round INTEGER DEFAULT 0; ALTER TABLE feeds ADD COLUMN pos INTEGER DEFAULT 0;")
         self.cleaned = {}  # лента -> когда убирали старое
         self.rounds = {}  # лента -> последнее обновление, даже если нового оно не принесло
+
+        if "pick" not in {c[1] for c in self.db.execute("PRAGMA table_info(feeds)")}:
+            # pick — когда пост попал в «Главное» (0 — не попал, пусто — ещё не решали), why — почему
+            self.db.executescript("ALTER TABLE feeds ADD COLUMN pick REAL; ALTER TABLE feeds ADD COLUMN why TEXT DEFAULT '';")
+            self.db.executescript("ALTER TABLE authors ADD COLUMN seen REAL DEFAULT 0; ALTER TABLE authors ADD COLUMN at REAL DEFAULT 0;")
 
     def _posts(self, sql, args=()):
         with self.lock:
@@ -205,6 +228,7 @@ class Store:
             post.update(reposted=on, reposts=max(0, post["reposts"] + (1 if on else -1)))
             with self.lock, self.db:
                 self._put(post)
+                self._learn(post, 1 if on else -1)
 
     def post(self, post_id):
         found = self._posts("SELECT data FROM posts WHERE id = ? UNION ALL SELECT data FROM saved WHERE id = ? LIMIT 1", (post_id, post_id))
@@ -220,13 +244,13 @@ class Store:
         posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'me' ORDER BY f.round DESC, f.pos, CASE WHEN f.round THEN f.seen ELSE -f.seen END LIMIT ?", (limit,))
         with self.lock:
             place = {r[0]: (r[1], r[2]) for r in self.db.execute("SELECT id, round, pos FROM feeds WHERE feed = 'me'")}
-            weights = dict(self.db.execute("SELECT id, weight FROM authors"))
+            taste = self._taste()
             latest = self._round("me")
         for p in posts:
             p["now"] = place[p["id"]][0] == latest
-            liked = weights.get(f"{p['net']}:{p['user']}", 0) if ranker == "local" else 0
-            p["why"] = "Вы отмечали посты этого автора" if liked > 0 else ""
-            p["lift"] = (min(liked, 5) * 3 + 0.5) if liked > 0 else 0  # на сколько мест поднять внутри своего обновления
+            liked = taste(p) if ranker == "local" else 0
+            p["why"] = "Вам интересен этот автор" if liked > 0.2 else ""
+            p["lift"] = liked * 15 + 0.5 if liked > 0 else liked * 30  # на сколько мест поднять или опустить внутри своего обновления
         posts.sort(key=lambda p: (-place[p["id"]][0], place[p["id"]][1] - p.pop("lift")))
         return posts
 
@@ -241,9 +265,104 @@ class Store:
             self._put(post)
             self._learn(post, 1 if on else -1)
 
-    def _learn(self, post, step):
-        self.db.execute("INSERT INTO authors VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET weight = MAX(0, weight + ?)",
-                        (f"{post['net']}:{post['user']}", max(0, step), step))
+    # ---------- Что человеку интересно ----------
+    def _learn(self, post, step, seen=0):
+        """Интерес к автору. Старое постепенно забывается: за месяц вполовину."""
+        now, key = time.time(), f"{post['net']}:{post['user']}".lower()
+        row = self.db.execute("SELECT weight, seen, at FROM authors WHERE id = ?", (key,)).fetchone() or (0, 0, 0)
+        fade = 0.5 ** ((now - row[2]) / (30 * 86400)) if row[2] else 1
+        self.db.execute("INSERT OR REPLACE INTO authors(id, weight, seen, at) VALUES(?,?,?,?)", (key, max(-8, min(30, row[0] * fade + step)), row[1] * fade + seen, now))
+
+    def _taste(self):
+        """Функция: пост -> интерес к автору от -1 до 1. Много раз показали и ни разу не заинтересовало — чуть ниже нуля."""
+        known = {k.lower(): (w, s) for k, w, s in self.db.execute("SELECT id, weight, seen FROM authors")}
+
+        def taste(p):
+            weight, seen = known.get(f"{p['net']}:{p['user']}".lower(), (0, 0))
+            return max(-1, min(1, weight / (2 + 0.15 * seen) - (0.3 * seen / (seen + 60) if weight <= 0 else 0)))
+        return taste
+
+    def signals(self, events):
+        """events: пары (что сделал человек, id поста или «x:@имя»). Хранится только на телефоне."""
+        with self.lock, self.db:
+            for kind, target in events:
+                if kind not in POINTS:
+                    continue
+                net, _, who = target.partition(":@")
+                post = {"net": net, "user": who.split("/")[0]} if who else self.post(target)
+                if post:
+                    self._learn(post, POINTS[kind], seen=kind == "shown")
+
+    def pick(self, left=0, least=0):
+        """Отбирает из новых постов «Подписок» те, что стоит показать. Решение не меняется, поэтому лента не прыгает.
+        left — сколько сетей ещё загружается: им оставляем место. least — сколько показать, даже если порция уже набрана."""
+        now = time.time()
+        with self.lock, self.db:
+            posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND f.pick IS NULL")
+            fresh = [p for p in posts if least or (p["at"] or p["ts"]) > now - WINDOW]
+            recent = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND f.pick > ?", (now - 3 * 3600,))
+            quota = max(0, PORTION - len(recent)) // (left + 1)
+            if not left:
+                quota = max(quota, least, min(10, -(-len(fresh) // 5)))  # порция набрана, но самое интересное всё же покажем
+            for p, why in self._best(fresh, recent, quota, now):
+                self.db.execute("UPDATE feeds SET pick = ?, why = ? WHERE feed = 'subs' AND id = ?", (now, why, p["id"]))
+            if not left:
+                self.db.execute("UPDATE feeds SET pick = 0 WHERE feed = 'subs' AND pick IS NULL")
+                self.db.execute("INSERT OR REPLACE INTO marks VALUES('picked', ?)", (str(now),))
+
+    def _best(self, posts, recent, quota, now):
+        taste = self._taste()
+        usual = {(n, u): (avg, count) for n, u, avg, count in self.db.execute(
+            "SELECT net, lower(json_extract(data, '$.user')), AVG(json_extract(data, '$.likes')), COUNT(*) FROM posts GROUP BY 1, 2")}
+        many, rated = {}, []
+        for p in posts:
+            many[who(p)] = many.get(who(p), 0) + 1
+        for p in posts:
+            liking, age = taste(p), max(600, now - p["ts"])
+            avg, count = usual.get(who(p), (0, 0))
+            # У свежего поста лайков ещё мало, поэтому считаем, сколько он наберёт
+            above = math.log1p(p["likes"] / (1 - math.exp(-age / 10800))) - math.log1p(avg) if count >= 4 else 0
+            score = 2 * liking + 0.5 * max(-1, min(2, above)) + 0.6 / math.sqrt(many[who(p)]) + 0.15 * bool(p["media"]) - 0.4 * p["is_reply"] - 0.2 * bool(p["by"])
+            rated.append([score, p, "Вам интересен этот автор" if liking > 0.2 else "Набрал больше обычного" if above > 0.8 else ""])
+        rated.sort(key=lambda r: -r[0])
+        if len(rated) <= quota:
+            return [(p, why) for _, p, why in rated]
+        used, texts, out = {}, {same_text(p) for p in recent}, []
+        for p in recent:
+            used[who(p)] = used.get(who(p), 0) + 1
+        while rated and len(out) < quota:
+            # Каждый следующий пост того же автора ценится меньше, больше трёх за раз не берём
+            i = max(range(len(rated)), key=lambda i: rated[i][0] - 0.7 * used.get(who(rated[i][1]), 0))
+            _, p, why = rated.pop(i)
+            text = same_text(p)
+            if used.get(who(p), 0) >= 3 or (text and text in texts):
+                continue
+            used[who(p)] = used.get(who(p), 0) + 1
+            texts.add(text)
+            out.append((p, why))
+        return out
+
+    def main(self, limit=300):
+        with self.lock:
+            known = self.db.execute("SELECT 1 FROM feeds WHERE feed = 'subs' AND pick IS NOT NULL LIMIT 1").fetchone()
+        if not known:
+            self.pick(left=1)  # первые посты: показываем половину порции, остальное решим, когда загрузятся все сети
+        posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND f.pick > 0 ORDER BY p.ts DESC LIMIT ?", (limit,))
+        with self.lock:
+            why = dict(self.db.execute("SELECT id, why FROM feeds WHERE feed = 'subs' AND pick > 0"))
+        for p in posts:
+            p["why"] = why.get(p["id"], "")
+        return posts
+
+    def rest(self, limit=0):
+        """Что в «Главное» не попало за последнее время. limit = 0: только число и сколько секунд назад был прошлый отбор."""
+        sql = "FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND f.pick = 0 AND p.ts > ?"
+        since = (int(time.time() - WINDOW),)
+        if limit:
+            return self._posts(f"SELECT p.data {sql} ORDER BY p.ts DESC LIMIT ?", (*since, limit))
+        with self.lock:
+            count = self.db.execute(f"SELECT COUNT(*) {sql}", since).fetchone()[0]
+        return {"count": count, "gap": int(time.time() - float(self.mark("picked") or 0))}
 
     def set_saved(self, post_id, on):
         post = self.post(post_id)
@@ -282,7 +401,8 @@ class Store:
         with self.lock, self.db:
             like = f"{net}:%" if net else "%"
             for table in ("posts", "feeds", "comments", "authors", "people", "notices", "marks"):
-                self.db.execute(f"DELETE FROM {table} WHERE id LIKE ?", (like,))
+                if table != "authors" or net:  # очистка постов не стирает того, что приложение узнало о ваших интересах
+                    self.db.execute(f"DELETE FROM {table} WHERE id LIKE ?", (like,))
             self.db.execute("DELETE FROM found WHERE parent LIKE ?", (like,))
             self.db.execute("DELETE FROM texts")  # в переводах тоже тексты постов
 

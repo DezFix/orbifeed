@@ -73,7 +73,21 @@ def create_app(key):
     def feed(name):
         if name not in ("subs", "me"):
             abort(404)
-        return jsonify(store.feed(name, store.prefs().get("ranker", "local"), min(request.args.get("n", 300, type=int), 1500)))
+        n = min(request.args.get("n", 300, type=int), 1500)
+        if name == "subs" and "part" in request.args:
+            return jsonify(store.main(n) if request.args["part"] == "main" else store.rest(n))
+        return jsonify(store.feed(name, store.prefs().get("ranker", "local"), n))
+
+    @app.route("/api/rest", methods=["GET", "POST"])
+    def rest():
+        if request.method == "POST":
+            store.pick(int(request.json.get("left", 0)), int(request.json.get("least", 0)))
+        return jsonify(store.rest())
+
+    @app.post("/api/signals")
+    def signals():
+        store.signals(request.json["events"])
+        return jsonify(ok=True)
 
     @app.post("/api/net/<net>/<action>")
     def net_action(net, action):
@@ -203,5 +217,6 @@ def start(data_dir, key, port=0):
     opens = Opens(store)
     langs = Langs(os.path.join(data_dir, "langs"))
     server = make_server("127.0.0.1", port, create_app(key), threaded=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Число — как часто сервер просыпается сам. На запросы он отвечает сразу, а обычные полсекунды мешали бы телефону спать
+    threading.Thread(target=server.serve_forever, args=(3600,), daemon=True).start()
     return server.server_port

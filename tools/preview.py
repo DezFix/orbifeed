@@ -136,6 +136,9 @@ if __name__ == "__main__":
                                                                image_versions2={"candidates": [{"url": shots[1]}]}, original_width=960, original_height=640)))
     for i, words in enumerate(["Heute war das Wetter schön und wir sind lange am Fluss spazieren gegangen.", "Hoy hemos visto el mar por primera vez en muchos años.", "The museum opens again next week after a long renovation."]):
         server.ingest("x", "HomeTimeline", "", "me", "", x_body(tweet(str(500 + i), words, user=f"guest{i}", legacy={"lang": ["de", "es", "en"][i]})), 2)
+    # Шумные и тихие авторы: видно, как «Главное» выбирает из сотни постов
+    crowd = [tweet(str(7000 + i), f"Мысль номер {i} о том, как прошёл этот день", user="loud" if i % 2 else f"calm{i}", when=time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(time.time() - 900 - i * 240))) for i in range(110)]
+    server.ingest("x", "HomeLatestTimeline", "", "", "", x_body(*crowd))
     note = lambda i, kind, text: {"itemContent": {"id": i, "notification_icon": kind, "rich_message": {"text": text}, "timestamp_ms": str(int(time.time() * 1000) - 300000),
         "template": {"from_users": [{"user_results": {"result": human(f"sea{n}", f"Море {n}")}} for n in range(3)], "target_objects": [{"tweet_results": {"result": rich[1]}}] if kind == "heart_icon" else []}}}
     server.ingest("x", "NotificationsTimeline", "", "", "x:!", json.dumps({"entries": [note("n1", "heart_icon", "Море 0 и ещё двое отметили ваш пост"), note("n2", "person_icon", "Море 1 читает вас")]}))
