@@ -39,10 +39,10 @@ class FeedLoaderTest {
                 asked += path
                 val (code, body) = (if (path == "/home") 200 to PAGE else answer(path, asked.count { it == path })) ?: return@Thread
                 val bytes = body.toByteArray()
-                socket.getOutputStream().apply {
+                try { socket.getOutputStream().apply {
                     write("HTTP/1.1 $code X\r\nContent-Type: ${if (path == "/home") "text/html" else "application/json"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     write(bytes); flush()
-                }
+                } } catch (_: java.io.IOException) { } // страницу закрыли раньше, чем пришёл ответ
                 socket.close()
             }.start()
         } catch (_: java.io.IOException) { return@Thread }
