@@ -11,7 +11,7 @@ const WELCOME = [
     <li><strong>Защита в ссылках</strong><small>Встроенный браузер блокирует известную рекламу и трекеры.</small></li></ul>
     <p>Сами соцсети видят ваши действия в них, как и при обычном входе.</p>`,
   () => `<h1>Настройте под себя</h1>${wchoice("startTab", "Какую ленту открывать первой", [["subs", "Подписки"], ["me", "Для меня"]])}
-    ${wchoice("theme", "Тема", [["auto", "Как в телефоне"], ["light", "Светлая"], ["dark", "Тёмная"]])}${wchoice("size", "Размер текста", [["s", "Мелкий"], ["m", "Обычный"], ["l", "Крупный"]])}
+    ${wchoice("theme", "Тема", [["dark", "Тёмная"], ["light", "Светлая"], ["auto", "Как в телефоне"]])}${wchoice("size", "Размер текста", [["s", "Мелкий"], ["m", "Обычный"], ["l", "Крупный"]])}
     <p>Всё это можно изменить в настройках.</p>`,
   () => `<h1>Войдите в аккаунты</h1><p>Хватит и одного, остальные можно добавить потом. Доступ неофициальный, сеть может ограничить аккаунт, поэтому начните с запасного.</p>${NET_IDS.map((n) =>
     `<button class="wnet ${n}" data-do="login" data-net="${n}" aria-pressed="${!!state.on[n]}" ${state.on[n] ? "disabled" : ""}><span>${esc(NETS[n].name)}</span><span>${state.on[n] ? "Подключено" : "Войти"}</span></button>`).join("")}`,
@@ -35,6 +35,6 @@ function showWelcome(step, animate = true) {
 function hideWelcome() {
   const w = $("#welcome");
   setInert(false);
-  const out = anim(w, [{ transform: "none" }, { transform: "translateY(-100%)" }], 380);
-  if (out) out.onfinish = () => { w.hidden = true; }; else w.hidden = true;
+  const out = anim(w, [{ transform: "none" }, { transform: "translateY(-100%)" }], 380, true);
+  if (out) out.onfinish = () => { w.hidden = true; out.cancel(); }; else w.hidden = true;
 }

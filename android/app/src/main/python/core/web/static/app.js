@@ -1,6 +1,6 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
 const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
-  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, cut: {}, whole: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
+  lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, at: {}, first: {}, asked: "", fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, cut: {}, whole: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const REPO = "https://github.com/DezFix/orbifeed";
 const current = () => state.stack.at(-1);
 const remember = (list) => { list.forEach((p) => p && state.posts.set(p.id, p)); return list; };
@@ -15,8 +15,22 @@ function toast(text) {
 // ---------- Движение ----------
 const TABS = [["feed", "home", "Лента"], ["notices", "bell", "Уведомления"], ["compose", "plus", "Новый пост"], ["saved", "save", "Сохранённое"], ["settings", "gear", "Настройки"]];
 const motion = () => prefs.motion && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-const anim = (el, frames, duration) => (el && motion() ? el.animate(frames, { duration, easing: "cubic-bezier(.2, .8, .3, 1)" }) : null);
-const slide = (dir) => dir && anim($("#screen"), [{ transform: `translateX(${dir * 36}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 240);
+// stay — остаться в последнем кадре: иначе спрятанное мелькнёт ещё раз, прежде чем исчезнуть
+const anim = (el, frames, duration, stay = false) => (el && motion() ? el.animate(frames, { duration, easing: "cubic-bezier(.2, .8, .3, 1)", fill: stay ? "forwards" : "none" }) : null);
+// Пока экран едет, тяжёлую перерисовку откладываем, иначе движение дёргается
+let moving = Promise.resolve();
+function slide(dir, from = 36) {
+  if (!dir) return;
+  $("#screen").getAnimations().forEach((a) => a.cancel());
+  const a = anim($("#screen"), [{ transform: `translateX(${dir * from}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], 220);
+  if (a) moving = Promise.race([a.finished.catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+}
+// Издалека не пролистываем всю ленту, а подъезжаем с последних двух экранов
+function toTop() {
+  const s = $("#screen"), near = s.clientHeight * 2;
+  if (motion() && s.scrollTop > near) s.scrollTop = near;
+  s.scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" });
+}
 const setInert = (on) => { for (const s of ["#bar", "#screen", "#nav"]) $(s).inert = on; };
 const refocus = (sel) => $(sel)?.focus({ preventScroll: true });
 
@@ -25,7 +39,7 @@ $("#nav").innerHTML = `<span class="pill"></span>` + TABS.map(([k, ic, label]) =
 
 // ---------- Экраны ----------
 const emptyHtml = (t) => `<p class="empty">${t}</p>`;
-const rowHtml = (attrs, title, about) => `<button class="row" ${attrs}><span><strong>${title}</strong><small>${about}</small></span>${icon("next")}</button>`;
+const rowHtml = (attrs, title, about, ic = "") => `<button class="row" ${attrs}>${ic && `<span class="tile">${icon(ic)}</span>`}<span><strong>${title}</strong><small>${about}</small></span>${icon("next")}</button>`;
 const active = () => NET_IDS.filter((n) => state.on[n] && prefs[`show_${n}`]);
 
 function visible(list) {
@@ -78,6 +92,10 @@ const updateRow = () => {
 // Серые заготовки, пока первых постов ещё нет
 const SKELETON = `<p role="status">Загружаем посты</p><div class="ghosts" aria-hidden="true">${"<div><i></i><b></b><b></b><b></b></div>".repeat(4)}</div>`;
 
+// Кого скрыли из ленты: отсюда можно вернуть
+const mutedHtml = () => !prefs.mutedUsers.length ? "" : `<h2 class="sub">Скрытые авторы</h2><div class="card">${prefs.mutedUsers.map((id) =>
+  `<div class="setting"><div><strong>${esc(id.slice(id.indexOf(":") + 1))}</strong><small>${esc(NETS[id.split(":")[0]]?.name || "")}</small></div><button class="secondary" data-do="mute" data-id="${esc(id)}">Вернуть</button></div>`).join("")}</div>`;
+
 const screens = {
   feed: () => {
     const list = visible(state.lists[state.feed]);
@@ -90,29 +108,35 @@ const screens = {
   search: searchScreen,
   saved: () => ({ title: "Сохранённое", html: state.saved.map((p) => postHtml(p)).join("") ||
     emptyHtml("Нажмите на закладку под постом, и он появится здесь. Список хранится только на телефоне.") }),
-  settings: () => ({ title: "Настройки", html:
-    `<div class="promise">${icon("shield")}<p>Приложение не собирает о вас данные: в нём нет телеметрии, рекламы и своего сервера.</p></div>` +
-    rowHtml('data-do="go" data-to="accounts"', "Аккаунты", `Вход в ${NET_IDS.map((n) => esc(NETS[n].name)).join(" и ")}`) +
-    Object.entries(SETTINGS).map(([k, s]) => rowHtml(`data-do="go" data-to="section" data-arg="${k}"`, s.title, s.about)).join("") +
-    rowHtml('data-do="go" data-to="storage"', "Данные на телефоне", "Кэш и сброс настроек") +
-    rowHtml('data-do="go" data-to="report"', "Диагностика", "Как загружалась лента") +
-    `<button class="row" data-do="go" data-to="about"><span><strong>О приложении</strong><small>Свободная программа с открытым кодом</small></span>${GPL}</button>` +
-    rowHtml('data-do="welcome"', "Приветствие", "Показать первые экраны ещё раз") }),
+  settings: () => {
+    const on = NET_IDS.filter((n) => state.on[n]).map((n) => esc(NETS[n].name));
+    const part = (k) => rowHtml(`data-do="go" data-to="section" data-arg="${k}"`, SETTINGS[k].title, esc(SETTINGS[k].about()), SETTINGS[k].icon);
+    return { title: "Настройки", html: `<div class="sets"><div class="card">${rowHtml('data-do="go" data-to="accounts"', "Аккаунты", on.length ? `Вход выполнен: ${on.join(" и ")}` : "Войдите, чтобы видеть посты", "person")}</div>` +
+      GROUPS.map(([title, keys]) => `<h2 class="sub">${title}</h2><div class="card">${keys.map(part).join("")}</div>`).join("") +
+      `<h2 class="sub">Приложение</h2><div class="card">` + part("updates") +
+      rowHtml('data-do="go" data-to="storage"', "Данные на телефоне", "Очистить посты и языки, сбросить настройки", "store") +
+      rowHtml('data-do="go" data-to="report"', "Диагностика", "Как загружалась лента", "pulse") +
+      rowHtml('data-do="welcome"', "Приветствие", "Показать первые экраны ещё раз", "spark") +
+      rowHtml('data-do="go" data-to="about"', "О приложении", "Открытый код, лицензия GPL 3.0", "info") + `</div>
+      <div class="promise">${icon("shield")}<p>Приложение не собирает о вас данные: в нём нет телеметрии, рекламы и своего сервера.</p></div></div>` };
+  },
   about: () => ({ title: "О приложении", html: `<div class="about"><img src="/static/logo.webp" alt="" width="96" height="96"><div><h2>Orbifeed</h2><small>Версия ${esc(Native.version())}</small></div></div>
     <p class="note">Бесплатная программа с открытым исходным кодом. Её можно свободно использовать, изучать, менять и передавать другим на условиях лицензии GNU GPL 3.0. Гарантий нет.</p>
     <button class="row" data-do="link" data-url="${REPO}/blob/main/LICENSE"><span><strong>Лицензия</strong><small>GNU General Public License, версия 3</small></span>${GPL}</button>` +
     rowHtml(`data-do="link" data-url="${REPO}"`, "Исходный код", "github.com/DezFix/orbifeed") + rowHtml(`data-do="link" data-url="${REPO}/issues"`, "Сообщить об ошибке", "Нужен аккаунт GitHub, сообщения видны всем") +
     `<p class="note">Внутри: Python, Flask, Chaquopy, AndroidX, переводчик Bergamot (MPL 2.0) и списки EasyList и EasyPrivacy.</p>` }),
-  accounts: () => ({ title: "Аккаунты", html: NET_IDS.map((n) => `<div class="setting"><div><strong>${esc(NETS[n].name)}</strong>
+  accounts: () => ({ title: "Аккаунты", html: `<div class="sets"><div class="card">` + NET_IDS.map((n) => `<div class="setting"><div><strong>${esc(NETS[n].name)}</strong>
     <small>${state.on[n] ? "Вход выполнен" : "Вход не выполнен"}</small></div>
     <button class="${state.on[n] ? "secondary" : "primary"}" data-do="${state.on[n] ? "logout" : "login"}" data-net="${n}">${state.on[n] ? "Выйти" : "Войти"}</button></div>`).join("") +
-    `<p class="note">Вы входите на настоящей странице сети. Куки хранятся только на телефоне, «Выйти» удаляет их и загруженные посты этой сети.</p>` }),
+    `</div><p class="note">Вы входите на настоящей странице сети. Куки хранятся только на телефоне, «Выйти» удаляет их и загруженные посты этой сети.</p></div>` }),
   report: () => ({ title: "Диагностика", html: `<div class="full"><p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
     <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div></div>` }),
-  storage: () => ({ title: "Данные на телефоне", html: [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
+  storage: () => ({ title: "Данные на телефоне", html: `<div class="sets"><div class="card">` + [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
     ["dropLangs", "Скачанные языки", "Для перевода их придётся скачать снова", "Удалить"], ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
-    `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") }),
-  section: (key) => ({ title: SETTINGS[key].title, html: SETTINGS[key].items.map(([k, label, , hint, opts]) => {
+    `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") + "</div></div>" }),
+  section: (key) => ({ title: SETTINGS[key].title, html: `<div class="sets"><div class="card">` + SETTINGS[key].items.map((item) => {
+    if (typeof item === "string") return `</div><h2 class="sub">${item}</h2><div class="card">`;
+    const [k, label, , hint, opts] = item;
     const small = hint ? `<small>${hint}</small>` : "";
     if (opts === "text") return `<label class="setting tall"><strong>${label}</strong>${small}<input data-pref="${k}" value="${esc(prefs[k])}"></label>`;
     if (Array.isArray(opts)) return `<label class="setting tall"><strong>${label}</strong>${small}<select data-pref="${k}">${opts.map((v) =>
@@ -120,8 +144,8 @@ const screens = {
     if (opts) return `<div class="setting tall"><strong id="l-${k}">${label}</strong>${small}<div class="choice" role="group" aria-labelledby="l-${k}">${Object.entries(opts).map(([v, t]) =>
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
-  }).join("") + (key === "updates" ? updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") : "") +
-    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to") : "") }),
+  }).join("") + "</div>" + (key === "feed" ? mutedHtml() : "") + (key === "updates" ? `<div class="card">` + updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") + "</div>" : "") +
+    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? `<div class="card">${rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to")}</div>` : "") + "</div>" }),
   post: (id) => {
     const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
@@ -134,40 +158,54 @@ const screens = {
   },
 };
 
-// Оставляем на месте уже показанные посты, чтобы видео не прерывалось, а лента не прыгала.
+// Где человек читает: первый видимый пост, его сдвиг от верха и соседи ниже на случай, если сам пост пропадёт
+function whereNow() {
+  const box = $("#list"), all = box?.children;
+  if (!all?.length) return null;
+  const top = $("#screen").getBoundingClientRect().top;
+  const spots = [...all].slice(firstIndex(), firstIndex() + 20).map((el) => ({ id: el.dataset.post, dy: el.getBoundingClientRect().top - top }));
+  return { spots, known: new Set([...all].map((el) => el.dataset.post)) };
+}
+
+// Новые посты встают сверху, а экран остаётся на том же посте, даже если вы в самом начале ленты.
 // Рисуем не всю ленту, а начало до места чтения и немного дальше. Остальное добавляется при листании.
 const STEP = 40;
-function patchList(full) {
-  const box = $("#list"), screen = $("#screen"), feed = state.feed;
-  const barTop = screen.getBoundingClientRect().top;
-  const anchor = screen.scrollTop > 60 ? [...box.children].find((el) => el.getBoundingClientRect().bottom > barTop) : null;
-  const before = anchor?.getBoundingClientRect().top;
-  if (!anchor && box.children.length) state.cut[feed] = 0; // вернулись наверх
-  const place0 = !state.placed[feed] && prefs.keepPlace && prefs.places[feed]?.id, need = anchor?.dataset.post || place0;
-  state.cut[feed] = Math.max(state.cut[feed] || STEP, need ? full.findIndex((p) => p.id === need) + 1 + STEP : 0);
+function patchList(full, at = whereNow()) {
+  const box = $("#list"), screen = $("#screen"), feed = state.feed, fresh = state.fresh[feed];
+  const order = new Map(full.map((p, i) => [p.id, i]));
+  const saved = !state.placed[feed] && prefs.keepPlace && prefs.places[feed];
+  at ||= state.at[feed] || (saved ? { spots: [saved] } : null);
+  delete state.at[feed];
+  if (full.length) state.placed[feed] = true;
+  if (screen.scrollTop <= 60) {
+    state.cut[feed] = 0; // вернулись наверх
+    if (state.first[feed]) at = null; // самая первая загрузка: читать ещё нечего
+  }
+  const spot = at?.spots.find((s) => order.has(s.id)), stop = spot ? order.get(spot.id) : 0;
+  state.cut[feed] = Math.max(state.cut[feed] || STEP, spot ? stop + 1 + STEP : 0);
   const list = full.slice(0, state.cut[feed]);
   const old = new Map([...box.children].map((el) => [el.dataset.post, el]));
-  let place = box.firstElementChild, passed = false;
-  for (const p of list) {
-    const why = state.feed === "me" && prefs.why ? p.why || `Из рекомендаций ${NETS[p.net].name}` : "";
+  let place = box.firstElementChild;
+  list.forEach((p, i) => {
+    const why = feed === "me" && prefs.why ? p.why || `Из рекомендаций ${NETS[p.net].name}` : "";
     const { now, ...rest } = p;
     const sig = JSON.stringify([rest, why, prefs.counts]);
     let el = old.get(p.id);
     if (!el || el.sig !== sig) {
-      const fresh = document.createRange().createContextualFragment(postHtml(p, why)).firstElementChild;
-      fresh.sig = sig;
-      if (el) { if (place === el) place = fresh; el.replaceWith(fresh); }
-      el = fresh;
+      const made = document.createRange().createContextualFragment(postHtml(p, why)).firstElementChild;
+      made.sig = sig;
+      if (el) { if (place === el) place = made; el.replaceWith(made); }
+      el = made;
     }
-    if (anchor && !passed && !old.has(p.id) && box.children.length) state.fresh[state.feed].add(p.id);
-    if (p.id === anchor?.dataset.post) passed = true;
+    if (i < stop && at.known && !at.known.has(p.id)) fresh.add(p.id);
     old.delete(p.id);
     if (el === place) place = place.nextElementSibling; else box.insertBefore(el, place);
-  }
-  old.forEach((el) => { if (el === place) place = place.nextElementSibling; el.remove(); });
-  if (anchor) {
-    const now = box.querySelector(`[data-post="${CSS.escape(anchor.dataset.post)}"]`);
-    if (now) screen.scrollTop += now.getBoundingClientRect().top - before;
+  });
+  old.forEach((el) => el.remove());
+  for (const id of fresh) if (!order.has(id)) fresh.delete(id);
+  if (spot) {
+    const move = box.children[stop].getBoundingClientRect().top - screen.getBoundingClientRect().top - spot.dy;
+    if (Math.abs(move) >= 1) screen.scrollTop += move;
   }
   watchVideos();
   drawFresh();
@@ -182,16 +220,23 @@ function growList() {
 }
 
 // ---------- Место в ленте ----------
-// Новые посты встают сверху, а вы остаётесь там, где читали. Кнопка показывает, сколько выше непрочитанного.
+// Кнопка показывает, сколько непрочитанного выше.
 function drawFresh() {
   const n = onFeed() ? state.fresh[state.feed].size : 0;
-  $("#fresh").hidden = !n;
-  if (n) $("#fresh").innerHTML = `${icon("up")}<span>Новых: ${n}</span>`;
+  const b = $("#fresh"), text = n ? `${icon("up")}<span>Новых: ${n}</span>` : "";
+  if (b.html === text) return;
+  b.html = text;
+  if (n) b.innerHTML = text;
+  if (n && b.hidden) anim(b, [{ transform: "translate(-50%, -16px)", opacity: 0 }, { transform: "translate(-50%, 0)", opacity: 1 }], 220);
+  b.hidden = !n;
 }
-function firstVisible() {
-  const top = $("#screen").getBoundingClientRect().top;
-  return [...($("#list")?.children || [])].find((el) => el.getBoundingClientRect().bottom > top + 1);
+function firstIndex() {
+  const all = $("#list").children, top = $("#screen").getBoundingClientRect().top + 1;
+  let a = 0, b = all.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (all[m].getBoundingClientRect().bottom > top) b = m; else a = m + 1; }
+  return a;
 }
+const firstVisible = () => $("#list")?.children[firstIndex()];
 function readPlace() {
   const el = firstVisible(), fresh = state.fresh[state.feed];
   if (!el) return;
@@ -199,15 +244,6 @@ function readPlace() {
   const place = $("#screen").scrollTop < 60 ? null : { id: el.dataset.post, dy: Math.round(el.getBoundingClientRect().top - $("#screen").getBoundingClientRect().top) };
   if (JSON.stringify(place) !== JSON.stringify(prefs.places[state.feed] ?? null)) savePlaces({ ...prefs.places, [state.feed]: place });
 }
-// Один раз после запуска возвращаемся туда, где остановились в прошлый раз
-function restorePlace(feed) {
-  if (state.placed[feed]) return;
-  state.placed[feed] = true;
-  const place = prefs.keepPlace && prefs.places[feed];
-  const el = place && $(`#list [data-post="${CSS.escape(place.id)}"]`);
-  if (el) $("#screen").scrollTop += el.getBoundingClientRect().top - $("#screen").getBoundingClientRect().top - place.dy;
-}
-
 const videoWatcher = new IntersectionObserver((entries) => entries.forEach(({ target: v, intersectionRatio: r }) => {
   const auto = v.dataset.kind === "gif" ? prefs.gifs : prefs.autoplay;
   if (r < 0.2) v.pause();
@@ -231,33 +267,49 @@ const watchVideos = () => {
 
 function applyLook() {
   Object.assign($("#phone").dataset, { theme: themeNow(), size: prefs.size });
+  document.documentElement.dataset.theme = themeNow();
   $("#phone").classList.toggle("compact", prefs.compact);
   $("#phone").classList.toggle("still", !motion());
 }
 
+// Шапку меняем, только если она другая: иначе обрываются движение вкладки и вращение значка
+function drawBar(html) {
+  const bar = $("#bar");
+  if (bar.html !== html) { bar.html = html; bar.innerHTML = html; }
+  const tabs = bar.querySelector(".tabs");
+  if (!tabs) return;
+  tabs.dataset.on = state.feed;
+  tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.to === state.feed));
+  const spin = bar.querySelector(".refresh"), busy = Object.values(state.busy).some(Boolean);
+  if (busy || prefs.motion === false || document.hidden) spin.classList.toggle("busy", busy);
+  else if (spin.classList.contains("busy")) spin.addEventListener("animationiteration", () => { if (!Object.values(state.busy).some(Boolean)) spin.classList.remove("busy"); }, { once: true });
+}
 function render(keepScroll = true) {
   const route = current(), screen = $("#screen");
   const key = route ? `${route.name}:${route.arg}` : state.tab === "feed" ? `feed:${state.feed}` : state.tab;
   const same = screen.dataset.key === key;
+  const at = $("#list") ? whereNow() : null; // до любых перемен на экране
   if (screen.dataset.key) state.scroll[screen.dataset.key] = screen.scrollTop;
+  if (!same && at) state.at[screen.dataset.key.slice(5)] = at;
   const s = screens[route ? route.name : state.tab](route?.arg);
   applyLook();
   const back = route ? `<button class="iconbtn" data-do="back" aria-label="Назад">${icon("back")}</button>` : "";
-  $("#bar").innerHTML = s.title ? `${back}<h1>${s.title}</h1>`
-    : `<button class="iconbtn" data-do="search" aria-label="Поиск">${icon("search")}</button><div class="tabs" role="group" aria-label="Лента" data-on="${state.feed}"><span class="thumb"></span>${[["subs", "Подписки"], ["me", "Для меня"]].map(([k, t]) =>
-      `<button data-do="feed" data-to="${k}" aria-pressed="${state.feed === k}">${t}</button>`).join("")}</div>
-      <button class="iconbtn refresh ${Object.values(state.busy).some(Boolean) ? "busy" : ""}" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`;
+  drawBar(s.title ? `${back}<h1>${s.title}</h1>`
+    : `<button class="iconbtn" data-do="search" aria-label="Поиск">${icon("search")}</button><div class="tabs" role="group" aria-label="Лента" ><span class="thumb"></span>${[["subs", "Подписки"], ["me", "Для меня"]].map(([k, t]) =>
+      `<button data-do="feed" data-to="${k}">${t}</button>`).join("")}</div>
+      <button class="iconbtn refresh" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`);
   if (s.list && same) {
     const fresh = document.createRange().createContextualFragment(s.html);
-    $("#alerts").replaceWith(fresh.querySelector("#alerts"));
-    $("#foot").replaceWith(fresh.querySelector("#foot"));
-    patchList(s.list);
+    for (const id of ["#alerts", "#foot"]) {
+      const now = $(id), next = fresh.querySelector(id).innerHTML;
+      if (now.html !== next) { now.innerHTML = next; now.html = next; }
+    }
+    patchList(s.list, at || undefined);
   } else {
     screen.innerHTML = s.html;
     screen.dataset.key = key;
-    if (s.list && !(keepScroll && state.scroll[key])) state.cut[state.feed] = 0;
+    screen.scrollTop = !s.list && keepScroll ? state.scroll[key] || 0 : 0;
     if (s.list) patchList(s.list); else watchVideos();
-    screen.scrollTop = keepScroll ? state.scroll[key] || 0 : 0;
   }
   drawFresh();
   $("#nav").hidden = !!route;
@@ -270,11 +322,28 @@ const onFeed = () => state.tab === "feed" && !current();
 // ---------- Загрузка ----------
 async function loadFeed(feed) {
   // Каждый раз просим с запасом, иначе догруженные посты не попадут в список. Чтобы найти место чтения, сразу берём больше
-  const n = Math.max(!state.placed[feed] && prefs.keepPlace && prefs.places[feed] ? 300 : 100, state.lists[feed].length + 60);
-  const list = remember(await api(`feed/${feed}?n=${n}`));
+  let n = Math.max(!state.placed[feed] && prefs.keepPlace && prefs.places[feed] ? 300 : 100, state.lists[feed].length + 60), list;
+  for (;;) {
+    list = await api(`feed/${feed}?n=${n}`);
+    const here = (onFeed() && state.feed === feed && $("#list") && whereNow()) || state.at[feed] || { spots: [!state.placed[feed] && prefs.keepPlace && prefs.places[feed]].filter(Boolean) };
+    // Нового пришло столько, что место чтения не поместилось: берём больше
+    if (!here.spots.length || list.length < n || n >= 1500 || list.some((p) => p.id === here.spots[0].id)) break;
+    n = Math.min(1500, n * 3);
+  }
+  await moving;
+  if (!list.length && !state.lists[feed].length) state.first[feed] = true;
+  if (feed === "me") list = steady(state.lists.me, list);
+  remember(list);
   state.lists[feed] = list;
   state.whole[feed] = list.length < n; // в хранилище больше ничего нет
-  if (onFeed() && state.feed === feed) { render(); if (state.lists[feed].length) restorePlace(feed); }
+  if (onFeed() && state.feed === feed) render();
+}
+// «Для меня» пересчитывается после каждого лайка. Уже показанные посты оставляем в том же порядке, иначе лента прыгает под рукой
+function steady(old, list) {
+  const now = new Map(list.map((p) => [p.id, p])), known = new Set(old.map((p) => p.id)), after = new Map([["", []]]);
+  let last = "";
+  for (const p of list) if (known.has(p.id)) after.set(last = p.id, []); else after.get(last).push(p);
+  return [...after.get(""), ...old.filter((p) => now.has(p.id)).flatMap((p) => [now.get(p.id), ...after.get(p.id)])];
 }
 function refresh(force = false) {
   const nets = active();
@@ -283,10 +352,11 @@ function refresh(force = false) {
   paging.delete(state.feed);
   nets.forEach((n) => { state.busy[n] = true; if (!stopped(n)) state.trouble[n] = ""; });
   Native.refresh(state.feed, nets.join(","));
-  if (onFeed()) { if (force) $("#screen").scrollTo({ top: 0 }); render(); }
+  if (onFeed()) render();
 }
 async function loadThread(id, failed = false) {
   const t = await api(`post/${encodeURIComponent(id)}`);
+  await moving;
   remember([t.post, ...t.comments]);
   if (current()?.name !== "post" || current().arg !== id) return;
   state.thread = { ...t, id, failed };
@@ -313,6 +383,12 @@ const events = {
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
+    if (!Object.values(state.busy).some(Boolean)) {
+      state.first[feed] = false;
+      // Человек сам нажал «Обновить» и должен увидеть ответ, даже если нового нет
+      if (state.asked === feed && onFeed() && state.feed === feed && !state.fresh[feed].size && active().every((n) => !state.trouble[n])) toast("Новых постов пока нет");
+      state.asked = "";
+    }
     if (onFeed()) { render(); maybeMore(); }
   },
   paused: ({ net, state: s, until }) => {
@@ -402,8 +478,8 @@ function openSheet(html) {
 function closeSheet() {
   setInert(false);
   const hide = () => { $("#sheet").hidden = $("#shade").hidden = true; $("#sheet").innerHTML = ""; };
-  const out = anim($("#sheet"), [{ transform: "none" }, { transform: "translateY(100%)" }], 200);
-  if (out) { anim($("#shade"), [{ opacity: 1 }, { opacity: 0 }], 200); out.onfinish = hide; } else hide();
+  const out = anim($("#sheet"), [{ transform: "none" }, { transform: "translateY(100%)" }], 200, true), dim = out && anim($("#shade"), [{ opacity: 1 }, { opacity: 0 }], 200, true);
+  if (out) out.onfinish = () => { hide(); out.cancel(); dim.cancel(); }; else hide();
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
 }
 const sheetHead = (t) => `<div class="sheethead"><h2>${t}</h2><button class="iconbtn" data-do="close" aria-label="Закрыть">${icon("close")}</button></div>`;
@@ -433,10 +509,10 @@ const actions = {
   getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
   keepLang: (d) => { tr.shown.clear(); setPref("keepLangs", prefs.keepLangs.includes(d.lang) ? prefs.keepLangs.filter((l) => l !== d.lang) : [...prefs.keepLangs, d.lang]); render(); },
   dropLangs: async () => { await fetch("/api/langs", { method: "DELETE" }); resetEngine(); changeLang(); toast("Скачанные языки удалены"); },
-  fresh: () => { state.fresh[state.feed].clear(); drawFresh(); $("#screen").scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" }); },
+  fresh: () => { state.fresh[state.feed].clear(); drawFresh(); toTop(); },
   tab: async (d) => {
     const dir = Math.sign(TABS.findIndex((t) => t[0] === d.to) - TABS.findIndex((t) => t[0] === state.tab));
-    if (!dir && d.to === "feed") { $("#screen").scrollTo({ top: 0, behavior: motion() ? "smooth" : "auto" }); return; }
+    if (!dir && d.to === "feed") return toTop();
     if (d.to === "saved") state.saved = remember(await api("saved"));
     state.tab = d.to; render(); slide(dir);
     if (d.to === "notices") {
@@ -445,19 +521,17 @@ const actions = {
     }
     anim($(`#nav [data-to="${d.to}"] .icon`), [{ transform: "scale(.7)" }, { transform: "scale(1.18)" }, { transform: "none" }], 320);
   },
-  feed: (d) => {
+  feed: (d, from) => {
     if (state.feed === d.to) return;
     state.feed = d.to; render();
-    const dir = d.to === "me" ? 1 : -1;
-    slide(dir);
-    anim($(".thumb"), [{ transform: `translateX(${dir > 0 ? 0 : 100}%)` }, { transform: `translateX(${dir > 0 ? 100 : 0}%)` }], 260);
-    refocus(`#bar [data-to="${d.to}"]`);
+    slide(d.to === "me" ? 1 : -1, from);
+    if (!from) refocus(`#bar [data-to="${d.to}"]`);
     loadFeed(d.to).then(() => refresh());
   },
-  refresh: () => refresh(true),
+  refresh: () => { state.asked = state.feed; refresh(true); },
   go: (d) => go(d.to, d.arg),
-  back: () => {
-    state.stack.pop(); render(); slide(-1);
+  back: (d, from) => {
+    state.stack.pop(); render(); slide(-1, from);
     const route = current();
     if (route?.name === "post") loadThread(route.arg);
     if (route?.name === "person") loadPerson(route.arg);
@@ -531,16 +605,17 @@ const actions = {
   },
   login: (d) => Native.login(d.net),
   logout: async (d) => { Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
-  cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.fetched = {}; toast("Загруженные посты удалены"); },
+  cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.at = {}; state.fetched = {}; toast("Загруженные посты удалены"); },
   reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
   wchoose: (d) => { setPref(d.key, d.value); if (d.key === "startTab") state.feed = d.value; applyLook(); showWelcome(2, false); refocus(`#welcome [data-key="${d.key}"][data-value="${d.value}"]`); },
   wdone: () => { setPref("welcomed", true); Object.assign(state, { tab: "feed", stack: [] }); render(false); hideWelcome(); loadFeed(state.feed).then(() => refresh()); },
 };
-const loadAfterPrefs = () => setTimeout(() => loadFeed("me"), 400);
+const loadAfterPrefs = () => setTimeout(() => { state.lists.me = []; delete state.at.me; loadFeed("me"); }, 400);
 
 document.addEventListener("click", (e) => {
+  if (Date.now() - swipedAt < 300) return; // это был жест, а не нажатие
   const b = e.target.closest("[data-do]");
   if (b) return actions[b.dataset.do](b.dataset);
   if (e.target.id === "shade") return closeSheet();
@@ -620,6 +695,55 @@ document.addEventListener("visibilitychange", () => {
   if (onFeed() && state.placed[state.feed]) readPlace();
   flushPlaces();
 });
+
+// ---------- Жесты ----------
+// Вбок по ленте: «Подписки» и «Для меня». Вправо на открытом экране: назад.
+let swipe = null, swipedAt = 0;
+const swipeSide = () => (onFeed() ? (state.feed === "subs" ? -1 : 1) : current() ? 1 : 0);
+function swipeDraw() {
+  if (!motion()) return;
+  const s = $("#screen"), thumb = $(".thumb");
+  s.style.transform = `translateX(${swipe.shift}px)`;
+  if (thumb && onFeed()) { thumb.style.transition = "none"; thumb.style.transform = `translateX(${Math.min(100, Math.max(0, (state.feed === "me" ? 100 : 0) - (swipe.shift / s.clientWidth) * 100))}%)`; }
+}
+function swipeEnd(go) {
+  const { shift, side, on } = swipe, s = $("#screen"), thumb = $(".thumb");
+  swipe = null;
+  if (!on) return;
+  swipedAt = Date.now();
+  const clean = () => { s.style.transform = s.style.willChange = ""; if (thumb) thumb.style.transition = thumb.style.transform = ""; };
+  const next = () => { clean(); if (onFeed()) actions.feed({ to: state.feed === "subs" ? "me" : "subs" }, 90); else actions.back({}, 90); };
+  if (!go) { clean(); anim(s, [{ transform: `translateX(${shift}px)` }, { transform: "none" }], 200); return; }
+  const out = anim(s, [{ transform: `translateX(${shift}px)`, opacity: 1 }, { transform: `translateX(${side * s.clientWidth}px)`, opacity: 0 }], 110, true);
+  if (out) out.onfinish = () => { next(); out.cancel(); }; else next();
+}
+$("#screen").addEventListener("pointerdown", (e) => {
+  // Края экрана оставляем системному жесту «Назад»
+  if (!e.isPrimary || e.pointerType !== "touch" || !swipeSide() || e.clientX < 24 || e.clientX > innerWidth - 24 || e.target.closest(".ptabs, input, select, textarea")) { swipe = null; return; }
+  swipe = { x: e.clientX, y: e.clientY, side: swipeSide(), shift: 0, on: false, path: [] };
+});
+$("#screen").addEventListener("pointermove", (e) => {
+  if (!swipe || !e.isPrimary) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; }
+    if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    swipe.on = true;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* палец уже убрали */ }
+    e.currentTarget.getAnimations().forEach((a) => a.cancel());
+    e.currentTarget.style.willChange = "transform";
+  }
+  swipe.path = [...swipe.path.slice(-4), [e.timeStamp, e.clientX]];
+  swipe.shift = Math.sign(dx) === swipe.side ? dx : dx * 0.15; // в другую сторону идти некуда
+  swipeDraw();
+});
+$("#screen").addEventListener("pointerup", () => {
+  if (!swipe) return;
+  const { path, shift, side } = swipe, a = path[0], b = path.at(-1);
+  const speed = path.length > 1 ? (b[1] - a[1]) / Math.max(1, b[0] - a[0]) : 0; // пикселей за миллисекунду
+  swipeEnd(shift * side > 40 && speed * side > -0.1 && (shift * side > $("#screen").clientWidth * 0.3 || speed * side > 0.35));
+});
+$("#screen").addEventListener("pointercancel", () => { if (swipe) swipeEnd(false); });
 
 Native.setPrefs(JSON.stringify(prefs));
 render();

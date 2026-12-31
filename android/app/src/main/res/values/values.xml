@@ -2,8 +2,16 @@
 <resources>
     <string name="app_name">Orbifeed</string>
     <color name="icon_back">#17191E</color>
+    <color name="night">#1A2731</color>
     <color name="ink">#17242F</color>
-    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+    <!-- Тёмный фон виден с первого кадра. Сайты во встроенном браузере узнают тему отсюда же -->
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:colorAccent">#7DB2F5</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="AppLight" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
         <item name="android:colorAccent">@color/ink</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

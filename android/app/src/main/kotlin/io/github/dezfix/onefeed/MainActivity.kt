@@ -57,6 +57,9 @@ class MainActivity : Activity() {
     private lateinit var lock: Lock
 
     override fun onCreate(state: Bundle?) {
+        // Тему нужно знать до запуска ядра, иначе первый экран вспыхнет белым
+        prefs = Prefs(theme = getSharedPreferences("look", MODE_PRIVATE).getString("theme", null) ?: "dark")
+        if (!dark()) setTheme(R.style.AppLight)
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         root = FrameLayout(this)
@@ -77,6 +80,7 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             webViewClient = UiClient()
             addJavascriptInterface(Bridge(), "Native")
+            setBackgroundColor(back()) // иначе WebView белый, пока грузится страница
         }
         root.addView(ui, FrameLayout.LayoutParams(-1, -1))
         worker.execute {
@@ -108,7 +112,7 @@ class MainActivity : Activity() {
     }
 
     private fun fail(text: String) {
-        root.addView(TextView(this).apply { this.text = text; textSize = 16f; setTextColor(Color.BLACK); setBackgroundColor(Color.WHITE); setPadding(48, 96, 48, 48) }, FrameLayout.LayoutParams(-1, -1))
+        root.addView(TextView(this).apply { this.text = text; textSize = 16f; setTextColor(if (dark()) Color.WHITE else Color.BLACK); setBackgroundColor(back()); setPadding(48, 96, 48, 48) }, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun systemDark() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -121,9 +125,12 @@ class MainActivity : Activity() {
         tell("look", JSONObject().put("dark", systemDark()))
     }
 
+    private fun back() = if (dark()) getColor(R.color.night) else Color.WHITE
+
     private fun look() {
         val dark = dark()
-        root.setBackgroundColor(if (dark) Color.rgb(0x1a, 0x27, 0x31) else Color.WHITE)
+        root.setBackgroundColor(back())
+        if (::ui.isInitialized) ui.setBackgroundColor(back())
         WindowCompat.getInsetsController(window, root).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
         if (prefs.hide) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
@@ -245,7 +252,7 @@ class MainActivity : Activity() {
     private fun show(net: Net?, url: String, login: Boolean = false) {
         panel?.close()
         val before = net?.limits?.state
-        val p = Panel(this, net, blocker, { prefs }, { if (login && net!!.loggedIn() && panel === it) it.view.postDelayed({ if (panel === it) it.close() }, 1200) }) {
+        val p = Panel(this, net, blocker, { prefs }, dark(), { if (login && net!!.loggedIn() && panel === it) it.view.postDelayed({ if (panel === it) it.close() }, 1200) }) {
             panel?.let { root.removeView(it.view) }
             panel = null
             CookieManager.getInstance().flush()
@@ -321,7 +328,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready"); main { if (prefs.updates) updater.check() } }
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
-            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme", "auto"), p.optBoolean("updates", true))
+            prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme", "dark"), p.optBoolean("updates", true))
+            getSharedPreferences("look", MODE_PRIVATE).edit().putString("theme", prefs.theme).apply()
             lock.enabled = p.optBoolean("lock")
             look()
         }

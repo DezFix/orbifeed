@@ -72,8 +72,8 @@ function closeViewer() {
   setInert(false);
   const box = $("#viewer"), hide = () => { box.hidden = true; box.innerHTML = ""; box.style.cssText = ""; };
   box.querySelectorAll("video").forEach((el) => el.pause());
-  const out = anim(box, [{ opacity: 1 }, { opacity: 0 }], 140);
-  if (out) out.onfinish = () => { if (!view.open) hide(); }; else hide();
+  const out = anim(box, [{ opacity: 1 }, { opacity: 0 }], 140, true);
+  if (out) out.onfinish = () => { if (!view.open) hide(); out.cancel(); }; else hide();
   if (view.last?.isConnected) view.last.focus({ preventScroll: true });
 }
 function hint(text) {

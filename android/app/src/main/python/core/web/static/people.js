@@ -35,6 +35,7 @@ const baseOf = (what) => what.split("/")[0];
 const personTab = (what) => what.split("/")[1] || "";
 async function loadPerson(what, failed = false) {
   const got = await api(`person/${encodeURIComponent(what)}`);
+  await moving;
   remember(got.posts);
   if (current()?.name !== "person" || current().arg !== what) return;
   state.person = { id: what, ...got, failed };

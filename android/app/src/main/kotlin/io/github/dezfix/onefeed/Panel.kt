@@ -38,7 +38,7 @@ import java.io.ByteArrayInputStream
  * для остальных ссылок это браузер с блокировкой рекламы и отдельными куками.
  */
 @SuppressLint("SetJavaScriptEnabled", "SetTextI18n")
-class Panel(private val activity: Activity, private val net: Net?, private val blocker: Blocker, private val prefs: () -> Prefs,
+class Panel(private val activity: Activity, private val net: Net?, private val blocker: Blocker, private val prefs: () -> Prefs, dark: Boolean,
             private val onPage: (Panel) -> Unit, private val onClosed: () -> Unit) {
     private val blocked = java.util.Collections.synchronizedMap(LinkedHashMap<String, Int>())
     private val ownProfile = net == null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -53,7 +53,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     private val shield = barButton("0", "Защита на этом сайте") { showBlocked() }
     val view = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.WHITE)
+        setBackgroundColor(if (dark) activity.getColor(R.color.night) else Color.WHITE)
         isClickable = true
         addView(LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -67,6 +67,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     }
 
     init {
+        if (dark) web.setBackgroundColor(activity.getColor(R.color.night)) // пока страница не загрузилась
         holder.addView(web, FrameLayout.LayoutParams(-1, -1))
         if (ownProfile) WebViewCompat.setProfile(web, PROFILE)
         web.settings.apply {
@@ -229,6 +230,8 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
             onPage(this@Panel)
         }
 
+        // У страницы без своего фона чёрный текст на тёмном не прочитать
+        override fun onPageCommitVisible(view: WebView, url: String) = view.setBackgroundColor(Color.WHITE)
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = onPage(this@Panel)
         override fun onPageFinished(view: WebView, url: String) = onPage(this@Panel)
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) = handler.cancel()
@@ -243,4 +246,4 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     }
 }
 
-class Prefs(val adblock: Boolean = true, val https: Boolean = true, val forget: Boolean = true, val inApp: Boolean = true, val hide: Boolean = false, val theme: String = "auto", val updates: Boolean = false)
+class Prefs(val adblock: Boolean = true, val https: Boolean = true, val forget: Boolean = true, val inApp: Boolean = true, val hide: Boolean = false, val theme: String = "dark", val updates: Boolean = false)

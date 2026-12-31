@@ -191,12 +191,12 @@ function langHtml() {
   if (tr.getting.size) return `<p class="alert calm" role="status">Скачиваем языки: ${Math.round([...tr.getting.values()].reduce((a, b) => a + b, 0) / tr.getting.size)}%</p>`;
   return tr.ask.size ? `<button class="alert" data-do="getLangs">Скачать перевод через мобильный интернет: ${names([...tr.ask])}. До ${[...tr.ask].reduce((n, l) => n + pairsFor(l, TARGET).length * 25, 0)} МБ</button>` : "";
 }
-const drawLangs = () => { const el = $("#langbar"); if (el) el.innerHTML = langHtml(); };
+const drawLangs = () => { const el = $("#langbar"); if (el) { el.innerHTML = langHtml(); $("#alerts").html = ""; } };
 // Настройка: какие из встреченных языков показывать как есть
 function keepHtml() {
   const met = [...new Set([...prefs.keepLangs, ...[...TEXTS.values()].filter(isForeign).map((t) => t.lang)])].sort();
-  return !prefs.translateAll || !met.length ? "" : `<h2 class="sub">Какие языки переводить</h2>` + met.map((l) =>
-    `<label class="setting"><span><strong>${esc(langName(l))}</strong></span><input type="checkbox" role="switch" data-do="keepLang" data-lang="${esc(l)}" ${prefs.keepLangs.includes(l) ? "" : "checked"}></label>`).join("");
+  return !prefs.translateAll || !met.length ? "" : `<h2 class="sub">Какие языки переводить</h2><div class="card">` + met.map((l) =>
+    `<label class="setting"><span><strong>${esc(langName(l))}</strong></span><input type="checkbox" role="switch" data-do="keepLang" data-lang="${esc(l)}" ${prefs.keepLangs.includes(l) ? "" : "checked"}></label>`).join("") + "</div>";
 }
 async function wantText(id) {
   const t = TEXTS.get(id);
