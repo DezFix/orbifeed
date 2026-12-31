@@ -10,7 +10,8 @@ from flask import Flask, abort, jsonify, make_response, redirect, render_templat
 
 from . import media
 from .langs import Langs
-from .nets import NETS
+from .nets import NETS, OPEN
+from .opens import Opens
 from .store import Store
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -24,13 +25,19 @@ mimetypes.add_type("image/webp", ".webp")
 
 store = None
 langs = None
+opens = None
+# Чего нет в описании сети со скрытой страницей: она умеет всё
+WHOLE = {"feeds": ["subs", "me"], "can": ["like", "repost", "follow", "send", "reply", "search", "notices"], "login": "", "why": ""}
 
 
 def public_nets():
-    return {n: {k: m.CONFIG[k] for k in ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "profile", "tabs", "short_codes", "own_notices", "media_hosts")} for n, m in NETS.items()}
+    keys = ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "profile", "tabs", "short_codes", "own_notices", "media_hosts", "names")
+    pages = {n: {**{k: m.CONFIG[k] for k in keys}, **WHOLE, "open": False} for n, m in NETS.items()}
+    return {**pages, **{n: {**{k: m.CONFIG[k] for k in (*keys, *WHOLE)}, "open": True} for n, m in OPEN.items()}}
 
 
 def nets_json():
+    """Только сети, чьи страницы открывает оболочка."""
     return json.dumps([m.CONFIG for m in NETS.values()], ensure_ascii=False)
 
 
@@ -57,7 +64,7 @@ def create_app(key):
     @app.get("/")
     def index():
         nonce = os.urandom(12).hex()
-        page = make_response(render_template("index.html", boot={"nets": public_nets(), "prefs": store.prefs()}, nonce=nonce))
+        page = make_response(render_template("index.html", boot={"nets": public_nets(), "prefs": store.prefs(), "accounts": opens.accounts()}, nonce=nonce))
         page.headers["Content-Security-Policy"] = CSP.format(nonce=nonce)
         page.headers["Cache-Control"] = "no-store"
         return page
@@ -68,7 +75,13 @@ def create_app(key):
             abort(404)
         return jsonify(store.feed(name, store.prefs().get("ranker", "local"), min(request.args.get("n", 300, type=int), 1500)))
 
-    @app.get("/api/post/<post_id>")
+    @app.post("/api/net/<net>/<action>")
+    def net_action(net, action):
+        if net not in OPEN:
+            abort(404)
+        return jsonify({**opens.run(net, action, request.get_json()), "accounts": opens.accounts()})
+
+    @app.get("/api/post/<path:post_id>")
     def post(post_id):
         return jsonify({"post": store.post(post_id), "comments": store.comments(post_id)})
 
@@ -178,9 +191,10 @@ def post_info(post_id):
 
 def start(data_dir, key, port=0):
     from werkzeug.serving import make_server
-    global store, langs
+    global store, langs, opens
     logging.getLogger("werkzeug").setLevel(logging.ERROR)  # адреса с ключом не должны попадать в журнал
     store = Store(os.path.join(data_dir, "feed.db"))
+    opens = Opens(store)
     langs = Langs(os.path.join(data_dir, "langs"))
     server = make_server("127.0.0.1", port, create_app(key), threaded=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()

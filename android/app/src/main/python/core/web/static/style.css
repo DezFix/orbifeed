@@ -159,7 +159,7 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 .inline { display: inline; color: var(--focus); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .comment { padding-right: 0; } .quote .photos button { height: 120px; }
 .answer .wide { margin: 0; } .full { display: flex; flex-direction: column; min-height: 100%; } .full .answer { margin-top: auto; }
-.send { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; } .send strong { font-weight: 600; color: var(--net); } #sheet .send { min-height: 52px; } #send { margin-top: 10px; } #send:is(.x, .t) { background: var(--net); color: var(--on); }
+.send { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; } .send strong { font-weight: 600; color: var(--net); } #sheet .send { min-height: 52px; } #send { margin-top: 10px; } #send:is(.x, .t, .b, .m) { background: var(--net); color: var(--on); }
 .refresh { margin: 0 -12px 0 0; flex: none; } .busy .icon { animation: turn .9s linear infinite; will-change: transform; } .still .busy .icon { animation: none; opacity: .5; }
 @keyframes turn { to { transform: rotate(360deg); } }
 #foot:empty { display: none; }
@@ -227,3 +227,13 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
   #bar { min-height: 48px; padding: 2px 16px; } .tabs button { min-height: 34px; }
   #nav { padding: 2px 8px; } #nav button, .pill { height: 44px; } .pill { top: 2px; } #nav [data-to="compose"] .icon { padding: 10px 20px; }
 }
+
+/* Сети с открытым доступом */
+#shade, #sheet { z-index: 3; }
+.netform { display: flex; flex-direction: column; gap: 12px; } .sets > .netform { padding: 16px; } .netform .note { padding: 0; }
+.field span { display: block; margin-bottom: 6px; font-weight: 600; font-size: 15px; }
+.wrong { color: var(--heart); font-size: 15px; } .wrong:empty { display: none; }
+.acts.few { justify-content: flex-start; gap: 18px; }
+.veiled.closed .under { display: none; }
+.veil { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; margin: 4px 0 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); text-align: left; overflow-wrap: anywhere; } .veil strong { font-weight: 600; flex: none; }
+.gallery .blur { filter: blur(18px); }

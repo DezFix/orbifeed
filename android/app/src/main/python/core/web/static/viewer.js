@@ -186,6 +186,6 @@ const viewerActions = {
   saveMedia: () => {
     const m = view.items[view.i];
     const end = m.type === "photo" ? (m.url.match(/\.(jpg|jpeg|png|webp|gif)(?=\?|$)/i)?.[1] || "jpg") : "mp4";
-    Native.save(sized(m.url, "orig"), `${view.name}_${view.i + 1}.${end}`);
+    Native.save(m.file || sized(m.url, "orig"), `${view.name}_${view.i + 1}.${end}`);
   },
 };

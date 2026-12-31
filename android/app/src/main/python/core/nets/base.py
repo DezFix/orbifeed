@@ -1,5 +1,8 @@
 """Общее для всех сетей: поиск в JSON, чистка ссылок, пустой пост."""
 import json
+import re
+from datetime import datetime
+from html.parser import HTMLParser
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 TRACKING = {"fbclid", "gclid", "yclid", "igshid", "igsh", "mc_eid", "mc_cid", "ref_src", "ref_url", "xmt", "twclid", "dclid", "msclkid", "_openstat"}
@@ -77,7 +80,8 @@ def host(url):
 def new_post(net, key, **fields):
     post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0, "at": 0,
             "text": "", "likes": 0, "reposts": 0, "replies": 0, "liked": False, "reposted": False, "by": "",
-            "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "reply_to": "", "pinned": False, "conv": ""}
+            "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "reply_to": "", "pinned": False, "conv": "",
+            "veil": "", "veil_all": False}  # veil — почему спрятано: снимки или, с veil_all, весь пост
     post.update(fields)
     return post
 
@@ -96,7 +100,7 @@ def answered(to, user):
 
 
 def as_quote(post):
-    return {k: post[k] for k in ("id", "net", "name", "user", "text", "url", "media", "lang")}
+    return {k: post[k] for k in ("id", "net", "name", "user", "text", "url", "media", "lang", "veil", "veil_all")}
 
 
 def safely(items, convert):
@@ -110,3 +114,67 @@ def safely(items, convert):
         if post:
             out.append(post)
     return out
+
+
+def when(text):
+    """Дата вида 2026-12-31T10:00:00.000Z -> секунды."""
+    try:
+        return int(datetime.fromisoformat(text).timestamp())
+    except (TypeError, ValueError):
+        return 0
+
+
+class Plain(HTMLParser):
+    """Текст из HTML: абзацы, переносы и полные адреса ссылок."""
+    BLOCKS = {"p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "tr", "figure", "section"}
+    SKIP = {"script", "style", "iframe", "noscript"}
+    ALONE = {"br", "img", "hr", "input", "source", "wbr"}
+
+    def __init__(self, names):
+        super().__init__(convert_charrefs=True)
+        self.names, self.out, self.hidden, self.link, self.pictures = names, [], [], None, []
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag == "img":
+            self.pictures.append(a.get("src", ""))
+        if tag == "br":
+            self.out.append("\n")
+        if tag in self.ALONE:
+            return
+        if self.hidden:
+            self.hidden.append(tag)
+        elif tag in self.SKIP or "quote-inline" in a.get("class", "").split():
+            self.hidden = [tag]
+        elif tag == "a":
+            self.link = [a.get("href", ""), len(self.out)]
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if tag in self.hidden:
+                while self.hidden.pop() != tag:
+                    pass
+            return
+        if tag == "a" and self.link:
+            href, start = self.link
+            self.link = None
+            text = "".join(self.out[start:]).strip()
+            if href in self.names:
+                self.out[start:] = [self.names[href]]
+            elif text.startswith(("http://", "https://", "www.")) and web_url(href):
+                self.out[start:] = [clean_link(href)]  # Mastodon сокращает адреса на экране
+        elif tag in self.BLOCKS:
+            self.out.append("\n\n" if tag == "p" else "\n")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.out.append(re.sub(r"\s+", " ", data))
+
+
+def plain(html, names=None):
+    """(текст, адреса картинок). names: адрес страницы человека -> как его показать."""
+    p = Plain(names or {})
+    p.feed(html or "")
+    p.close()
+    text = re.sub(r"[ \t]*\n[ \t]*", "\n", "".join(p.out))
+    return re.sub(r"\n{3,}", "\n\n", text).strip(), p.pictures

@@ -333,7 +333,8 @@ class MainActivity : Activity() {
             lock.enabled = p.optBoolean("lock")
             look()
         }
-        @JavascriptInterface fun refresh(feed: String, ids: String) = main { val round = System.currentTimeMillis(); ids.split(",").forEach { this@MainActivity.refresh(feed, it, round) } }
+        /** round — номер обновления, общий с сетями, которые загружает ядро: по нему «Для меня» чередует сети. */
+        @JavascriptInterface fun refresh(feed: String, ids: String, round: String) = main { ids.split(",").forEach { this@MainActivity.refresh(feed, it, round.toLong()) } }
         @JavascriptInterface fun more(feed: String, ids: String) = main {
             ids.split(",").forEach { id ->
                 val done = { tell("moreDone", JSONObject().put("what", feed).put("net", id)) }
@@ -387,6 +388,12 @@ class MainActivity : Activity() {
             } catch (_: Exception) { "" }
         }
         @JavascriptInterface fun login(id: String) = main { nets[id]?.let { show(it, it.login, login = true) } }
+        /** Страница входа сервера Mastodon. Пароль вводят на ней, приложение получает только одноразовый код. */
+        @JavascriptInterface fun auth(url: String) = main {
+            if (!url.startsWith("https://")) return@main
+            show(null, url)
+            panel?.let { p -> p.onAuth = { answer -> p.view.post { if (panel === p) p.close(); tell("auth", JSONObject().put("url", answer)) } } }
+        }
         @JavascriptInterface fun logout(id: String) = main {
             loaders.remove(id)?.close()
             postPages.keys.filter { it.startsWith("$id:") }.forEach { postPages.remove(it)?.destroy() }

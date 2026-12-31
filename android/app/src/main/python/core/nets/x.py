@@ -29,6 +29,7 @@ CONFIG = {
     # Адреса, которые приложение открывает у себя: пост и человек
     "post_link": r"^/[^/]+/status/(\d+)",
     "person_link": r"^/(?!(?:home|explore|search|notifications|messages|settings|i|intent|compose|hashtag|share|login|tos|privacy|jobs)(?:/|$))(\w{1,15})/?$",
+    "names": r"@\w+",  # как выглядит имя в тексте
     "short_codes": False,
     # Какие ответы страницы читать
     "capture": r"/graphql/[^/]+/(Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|NotificationsTimeline|Search(Timeline|ByRawQuery))",

@@ -1,6 +1,7 @@
 import pytest
 
 from core import server
+from core.opens import Opens
 from core.store import Store
 from samples import t_body, thread, tweet, x_body
 
@@ -10,6 +11,7 @@ X_SUBS = "https://x.com/i/api/graphql/a/HomeLatestTimeline"
 @pytest.fixture
 def client(tmp_path):
     server.store = Store(str(tmp_path / "feed.db"))
+    server.opens = Opens(server.store)
     c = server.create_app("secret").test_client()
     c.base = {"base_url": "http://127.0.0.1:5000"}
     c.get("/open?key=secret", **c.base)

@@ -8,6 +8,7 @@ import time
 ROOT = pathlib.Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "android/app/src/main/python"), str(ROOT / "tests")]
 from core import media, server  # noqa: E402
+from core.nets import bluesky, mastodon  # noqa: E402
 from samples import new_tweet, new_x_body, reply_views, t_body, thread, tweet, x_body  # noqa: E402
 
 SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: false, t: false};
@@ -22,6 +23,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh' && a[0] === 'me') return void fetch('/fake/' + (window.fakeRound = (window.fakeRound || 2) + 1)).then(() => a[1].split(',').forEach((net) => { onNative('feed', { net, feed: 'me' }); onNative('status', { net, feed: 'me', state: 'done' }); }));
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
+  if (name === 'auth') setTimeout(() => onNative('auth', { url: 'orbifeed://login?code=1' }), 500);
   if (name === 'canLock') return true;
   if (name === 'dark') return matchMedia('(prefers-color-scheme: dark)').matches;
   if (name === 'more') a[1].split(',').forEach((net) => later('moreDone', { what: a[0], net }));
@@ -31,6 +33,41 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'send') later('acted', { kind: 'send', id: a[0], on: true, ok: !window.shimFail, clicked: true });
   if (name === 'save') later('savedFile', { ok: true });
 } });</script>"""
+
+
+
+def fake_open_nets(shots):
+    """Bluesky и Mastodon без сети: вход принимает что угодно, ответы выдуманы. RSS настоящий."""
+    from datetime import datetime, timezone
+    from test_open_nets import status, view
+    at = lambda minutes: datetime.fromtimestamp(time.time() - minutes * 60, timezone.utc).isoformat()
+    embed = {"$type": "app.bsky.embed.images#view", "images": [{"fullsize": shots[1], "thumb": shots[1], "alt": "Кот", "aspectRatio": {"width": 960, "height": 640}}]}
+    who = {"did": "did:plc:anna", "handle": "anna-more.bsky.social", "displayName": "Анна", "followersCount": 1200, "followsCount": 80, "postsCount": 300, "description": "Пишу о море"}
+    sky = lambda page=0: [{"post": {**view(f"k{page}{i}", f"Пост {page}{i} из Bluesky для @boris-les.example #море", handle=who["handle"], at=at(page * 100 + i * 7 + 2), **more)}} for i, more in
+                          enumerate([{}, {"embed": embed}, {"embed": embed, "labels": [{"val": "porn"}]}, {}, {}])]
+    reply = lambda k, text: {"post": view(k, text, handle="boris-les.example", did="did:plc:b", at=at(0), record={"reply": {"root": {"uri": "x"}, "parent": {"uri": "at://did:plc:anna/app.bsky.feed.post/k00"}}})}
+    routes = {"getTimeline": lambda q: {"feed": sky(int(q.get("cursor") or 0)), "cursor": str(int(q.get("cursor") or 0) + 1)}, "getAuthorFeed": lambda q: {"feed": sky()}, "getProfile": lambda q: who,
+              "getPostThread": lambda q: {"thread": {**sky()[0], "replies": [reply("r1", "Красиво!"), reply("r2", "Где это?")]}}, "getPosts": lambda q: {"posts": [sky()[0]["post"]]},
+              "searchActors": lambda q: {"actors": [who]}, "searchPosts": lambda q: {"posts": [x["post"] for x in sky()]}, "createRecord": lambda q: {},
+              "listNotifications": lambda q: {"notifications": [{"uri": "at://a/l/1", "reason": "like", "reasonSubject": "at://did:plc:anna/app.bsky.feed.post/k00", "indexedAt": at(3), "author": who}]}}
+    routes["getFeed"] = routes["getTimeline"]
+    bluesky.login = lambda data: {"pds": "", "did": "did:plc:me", "user": "me.bsky.social", "access": "", "refresh": ""}
+    bluesky.logout = mastodon.logout = lambda s: None
+    bluesky.call = lambda s, name, params=None, body=None: routes[name.rsplit(".", 1)[1]](params or {})
+    toots = [{**status(900 + i, f"<p>Запись {i} из Mastodon, привет <a href='https://far.example/@kate'>@kate</a></p>", **more), "created_at": at(i * 9 + 4), "mentions": [{"id": "2", "acct": "kate@far.example", "url": "https://far.example/@kate"}]}
+             for i, more in enumerate([{}, {"spoiler_text": "Спойлер к фильму"}, {}, {}])]
+    bob = {**toots[0]["account"], "followers_count": 40, "following_count": 5, "statuses_count": 77, "note": "<p>Живу в лесу</p>", "fields": []}
+
+    def masto(s, path, params=None, version=1, **more):
+        if path.startswith("trends") or path == "timelines/home":
+            return [] if (params or {}).get("max_id") or (params or {}).get("offset") else toots
+        return {"accounts/lookup": bob, "accounts/relationships": [{}], "search": {"accounts": [bob], "statuses": toots}, "notifications": []}.get(
+            path, {"ancestors": [], "descendants": []} if path.endswith("context") else toots if path.endswith("7/statuses") else toots[0])
+    mastodon.call = masto
+    real = mastodon.server_name
+    mastodon.login = lambda data: {"open": real(data["server"]) + "/oauth/authorize"}
+    mastodon.finish = lambda url: {"server": "https://mastodon.example", "client_id": "", "client_secret": "", "token": "", "user": "me", "me": "1", "limit": 500}
+
 
 if __name__ == "__main__":
     when = time.strftime("%a %b %d %H:%M:%S +0000 %Y", time.gmtime(time.time() - 600))
@@ -61,6 +98,7 @@ if __name__ == "__main__":
     server.ingest("x", "TweetDetail", "", "", "x:101", x_body(tweet("101", "Два часа искал ошибку https://news.example/a", when=when), reply))
     pic = "https://upload.wikimedia.org/wikipedia/commons/thumb/{}"
     shots = [pic.format(n) for n in ("a/a7/Camponotus_flavomarginatus_ant.jpg/960px-Camponotus_flavomarginatus_ant.jpg", "3/3a/Cat03.jpg/960px-Cat03.jpg")]
+    fake_open_nets(shots)
     size = {"original_info": {"width": 960, "height": 640}, "ext_alt_text": "Описание снимка"}
     photo = lambda i: {"type": "photo", "media_url_https": shots[i % 2], "url": "", **size}
     clip = {"type": "video", "media_url_https": shots[1], "url": "", **size, "video_info": {"duration_millis": 5000, "variants": [

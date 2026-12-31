@@ -1,5 +1,5 @@
 // Экраны говорят с двумя сторонами: api() — ядро на Python, Native — оболочка Android.
-const state = { tab: "feed", feed: prefs.startTab, stack: [], on: JSON.parse(Native.logins()), scroll: {}, posts: new Map(),
+const state = { tab: "feed", feed: prefs.startTab, stack: [], on: { ...openOn(), ...JSON.parse(Native.logins()) }, scroll: {}, posts: new Map(),
   lists: { subs: [], me: [] }, saved: [], thread: null, person: null, notices: [], noticesAt: 0, at: {}, first: {}, asked: "", fresh: { subs: new Set(), me: new Set() }, placed: {}, busy: {}, trouble: {}, until: {}, fetched: {}, cut: {}, whole: {}, update: { state: "", version: "", percent: 0 }, updateAsked: false };
 const REPO = "https://github.com/DezFix/orbifeed";
 const current = () => state.stack.at(-1);
@@ -41,6 +41,13 @@ $("#nav").innerHTML = `<span class="pill"></span>` + TABS.map(([k, ic, label]) =
 const emptyHtml = (t) => `<p class="empty">${t}</p>`;
 const rowHtml = (attrs, title, about, ic = "") => `<button class="row" ${attrs}>${ic && `<span class="tile">${icon(ic)}</span>`}<span><strong>${title}</strong><small>${about}</small></span>${icon("next")}</button>`;
 const active = () => NET_IDS.filter((n) => state.on[n] && prefs[`show_${n}`]);
+const feeding = (feed) => active().filter((n) => NETS[n].feeds.includes(feed));
+// Вход был, но больше не действует. Сети, которыми человек не пользуется, не предлагаем
+const lost = (n) => !state.on[n] && prefs.joined.includes(n);
+function noteJoined() {
+  const now = NET_IDS.filter((n) => state.on[n] || prefs.joined.includes(n));
+  if (now.length !== prefs.joined.length) setPref("joined", now);
+}
 
 function visible(list) {
   const muted = prefs.muted.toLowerCase().split(",").map((w) => w.trim()).filter(Boolean);
@@ -57,9 +64,10 @@ function stopText(n) {
     || `${name} просит подождать. Новое загрузим после ${time}`;
 }
 function troubleHtml() {
+  if (!NET_IDS.some((n) => state.on[n] || lost(n))) return `<button class="alert" data-do="go" data-to="accounts">Подключите соцсеть, чтобы видеть посты</button>`;
   return NET_IDS.map((n) => {
     const name = esc(NETS[n].name);
-    if (!state.on[n]) return `<button class="alert" data-do="login" data-net="${n}">Войти в ${name}, чтобы видеть посты</button>`;
+    if (!state.on[n]) return lost(n) && n !== "r" ? `<button class="alert" data-do="login" data-net="${n}">Войти в ${name}, чтобы видеть посты</button>` : "";
     if (stopped(n)) return state.trouble[n] === "limited" ? `<p class="alert calm" role="status">${esc(stopText(n))}</p>` : `<button class="alert" data-do="page" data-net="${n}" data-page="home">${esc(stopText(n))}</button>`;
     const why = { failed: `Новые посты из ${name} пока не загрузились. Повторить`,
       old: `Для ${name} обновите Android System WebView в Google Play` }[state.trouble[n]];
@@ -94,14 +102,14 @@ const SKELETON = `<p role="status">Загружаем посты</p><div class="
 
 // Кого скрыли из ленты: отсюда можно вернуть
 const mutedHtml = () => !prefs.mutedUsers.length ? "" : `<h2 class="sub">Скрытые авторы</h2><div class="card">${prefs.mutedUsers.map((id) =>
-  `<div class="setting"><div><strong>${esc(id.slice(id.indexOf(":") + 1))}</strong><small>${esc(NETS[id.split(":")[0]]?.name || "")}</small></div><button class="secondary" data-do="mute" data-id="${esc(id)}">Вернуть</button></div>`).join("")}</div>`;
+  `<div class="setting"><div><strong>${esc(nick(id.split(":")[0], userOf(id)))}</strong><small>${esc(NETS[id.split(":")[0]]?.name || "")}</small></div><button class="secondary" data-do="mute" data-id="${esc(id)}">Вернуть</button></div>`).join("")}</div>`;
 
 const screens = {
   feed: () => {
     const list = visible(state.lists[state.feed]);
     const busy = Object.values(state.busy).some(Boolean);
     return { list, html: `<div id="alerts">${updateHtml()}${troubleHtml()}<div id="langbar">${langHtml()}</div></div><div id="list"></div><div class="empty" id="foot">${busy ? (list.length ? "Загружаем посты" : SKELETON) : list.length ? "" :
-      active().length ? "Постов пока нет. Нажмите «Обновить»." : "Войдите хотя бы в один аккаунт."}</div>` };
+      feeding(state.feed).length ? "Постов пока нет. Нажмите «Обновить»." : active().length ? "У подключённых сетей нет рекомендаций." : "Подключите хотя бы одну соцсеть."}</div>` };
   },
   notices: noticesScreen,
   person: personScreen,
@@ -109,9 +117,9 @@ const screens = {
   saved: () => ({ title: "Сохранённое", html: state.saved.map((p) => postHtml(p)).join("") ||
     emptyHtml("Нажмите на закладку под постом, и он появится здесь. Список хранится только на телефоне.") }),
   settings: () => {
-    const on = NET_IDS.filter((n) => state.on[n]).map((n) => esc(NETS[n].name));
+    const on = NET_IDS.filter((n) => state.on[n]);
     const part = (k) => rowHtml(`data-do="go" data-to="section" data-arg="${k}"`, SETTINGS[k].title, esc(SETTINGS[k].about()), SETTINGS[k].icon);
-    return { title: "Настройки", html: `<div class="sets"><div class="card">${rowHtml('data-do="go" data-to="accounts"', "Аккаунты", on.length ? `Вход выполнен: ${on.join(" и ")}` : "Войдите, чтобы видеть посты", "person")}</div>` +
+    return { title: "Настройки", html: `<div class="sets"><div class="card">${rowHtml('data-do="go" data-to="accounts"', "Аккаунты", on.length ? `Подключены: ${listed(on)}` : "Подключите, чтобы видеть посты", "person")}</div>` +
       GROUPS.map(([title, keys]) => `<h2 class="sub">${title}</h2><div class="card">${keys.map(part).join("")}</div>`).join("") +
       `<h2 class="sub">Приложение</h2><div class="card">` + part("updates") +
       rowHtml('data-do="go" data-to="storage"', "Данные на телефоне", "Очистить посты и языки, сбросить настройки", "store") +
@@ -125,16 +133,15 @@ const screens = {
     <button class="row" data-do="link" data-url="${REPO}/blob/main/LICENSE"><span><strong>Лицензия</strong><small>GNU General Public License, версия 3</small></span>${GPL}</button>` +
     rowHtml(`data-do="link" data-url="${REPO}"`, "Исходный код", "github.com/DezFix/orbifeed") + rowHtml(`data-do="link" data-url="${REPO}/issues"`, "Сообщить об ошибке", "Нужен аккаунт GitHub, сообщения видны всем") +
     `<p class="note">Внутри: Python, Flask, Chaquopy, AndroidX, переводчик Bergamot (MPL 2.0) и списки EasyList и EasyPrivacy.</p>` }),
-  accounts: () => ({ title: "Аккаунты", html: `<div class="sets"><div class="card">` + NET_IDS.map((n) => `<div class="setting"><div><strong>${esc(NETS[n].name)}</strong>
-    <small>${state.on[n] ? "Вход выполнен" : "Вход не выполнен"}</small></div>
-    <button class="${state.on[n] ? "secondary" : "primary"}" data-do="${state.on[n] ? "logout" : "login"}" data-net="${n}">${state.on[n] ? "Выйти" : "Войти"}</button></div>`).join("") +
-    `</div><p class="note">Вы входите на настоящей странице сети. Куки хранятся только на телефоне, «Выйти» удаляет их и загруженные посты этой сети.</p></div>` }),
+  accounts: () => ({ title: "Аккаунты", html: `<div class="sets"><div class="card">${NET_IDS.map(accountRow).join("")}</div>
+    <p class="note">Куки и ключи входа хранятся только на телефоне. «Выйти» удаляет их и загруженные посты этой сети.</p></div>` }),
+  sources: sourcesScreen,
   report: () => ({ title: "Диагностика", html: `<div class="full"><p class="note">Журнал последних загрузок. В нём нет имён, постов и паролей. Он никуда не отправляется и стирается при закрытии приложения.</p>
-    <pre class="report">${esc(Native.report())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div></div>` }),
+    <pre class="report">${esc(reportText())}</pre><div class="answer"><button class="primary wide" data-do="copy">Скопировать</button></div></div>` }),
   storage: () => ({ title: "Данные на телефоне", html: `<div class="sets"><div class="card">` + [["cache", "Загруженные посты", "Сохранённое останется", "Очистить"],
     ["dropLangs", "Скачанные языки", "Для перевода их придётся скачать снова", "Удалить"], ["reset", "Настройки", "Вернуть как было вначале", "Сбросить"]].map(([k, t, a, b]) =>
     `<div class="setting"><div><strong>${t}</strong><small>${a}</small></div><button class="secondary" data-do="${k}">${b}</button></div>`).join("") + "</div></div>" }),
-  section: (key) => ({ title: SETTINGS[key].title, html: `<div class="sets"><div class="card">` + SETTINGS[key].items.map((item) => {
+  section: (key) => ({ title: SETTINGS[key].title, html: `<div class="sets"><div class="card">` + SETTINGS[key].items.filter((i) => !i[0].startsWith?.("show_") || typeof i === "string" || state.on[i[0].slice(5)]).map((item) => {
     if (typeof item === "string") return `</div><h2 class="sub">${item}</h2><div class="card">`;
     const [k, label, , hint, opts] = item;
     const small = hint ? `<small>${hint}</small>` : "";
@@ -151,10 +158,10 @@ const screens = {
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
     if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
     const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
-    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + `<h2 class="sub">Комментарии</h2>` + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
-      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${textBlock(p.id, p.net, p.text, p.lang)}${mediaHtml(p)}${extrasHtml(p)}${actsHtml(p)}</div>`).join("") +
-      (busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
-      `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div></div>` };
+    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
+      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${contentHtml(p)}${actsHtml(p)}</div>`).join("") +
+      (!can(net, "reply") ? "" : busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
+      (can(net, "reply") ? `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` : "") + "</div>" };
   },
 };
 
@@ -187,7 +194,7 @@ function patchList(full, at = whereNow()) {
   const old = new Map([...box.children].map((el) => [el.dataset.post, el]));
   let place = box.firstElementChild;
   list.forEach((p, i) => {
-    const why = feed === "me" && prefs.why ? p.why || `Из рекомендаций ${NETS[p.net].name}` : "";
+    const why = feed === "me" && prefs.why ? p.why || NETS[p.net].why || `Из рекомендаций ${NETS[p.net].name}` : "";
     const { now, ...rest } = p;
     const sig = JSON.stringify([rest, why, prefs.counts]);
     let el = old.get(p.id);
@@ -346,12 +353,12 @@ function steady(old, list) {
   return [...after.get(""), ...old.filter((p) => now.has(p.id)).flatMap((p) => [now.get(p.id), ...after.get(p.id)])];
 }
 function refresh(force = false) {
-  const nets = active();
+  const nets = feeding(state.feed);
   if (!nets.length || (!force && Date.now() - (state.fetched[state.feed] || 0) < 10 * 60e3)) return;
   state.fetched[state.feed] = Date.now();
   paging.delete(state.feed);
   nets.forEach((n) => { state.busy[n] = true; if (!stopped(n)) state.trouble[n] = ""; });
-  Native.refresh(state.feed, nets.join(","));
+  Nets.refresh(state.feed, nets);
   if (onFeed()) render();
 }
 async function loadThread(id, failed = false) {
@@ -386,7 +393,7 @@ const events = {
     if (!Object.values(state.busy).some(Boolean)) {
       state.first[feed] = false;
       // Человек сам нажал «Обновить» и должен увидеть ответ, даже если нового нет
-      if (state.asked === feed && onFeed() && state.feed === feed && !state.fresh[feed].size && active().every((n) => !state.trouble[n])) toast("Новых постов пока нет");
+      if (state.asked === feed && onFeed() && state.feed === feed && !state.fresh[feed].size && feeding(feed).every((n) => !state.trouble[n])) toast("Новых постов пока нет");
       state.asked = "";
     }
     if (onFeed()) { render(); maybeMore(); }
@@ -420,7 +427,8 @@ const events = {
   threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); return loadAny(post, !ok).then(() => maybeMore()); },
   logins: (on) => {
     const added = NET_IDS.some((n) => on[n] && !state.on[n]);
-    state.on = on;
+    state.on = { ...state.on, ...on }; // оболочка знает только о своих сетях
+    noteJoined();
     if (!$("#welcome").hidden) showWelcome(welcomeStep, false); else render();
     if (added) refresh(true);
   },
@@ -432,14 +440,16 @@ const events = {
     const name = NETS[r.id.split(":")[0]].name, what = { like: "Лайк", repost: "Репост", follow: "Подписка" }[r.kind];
     toast(r.paused && stopped(net) ? stopText(net) : r.clicked ? `${name} не подтвердил действие «${what}». Проверьте позже.` : `${name}: действие «${what}» не прошло, попробуйте ещё раз`);
   },
+  // Сервер Mastodon вернул человека в приложение
+  auth: async ({ url }) => { const r = await askNet("m", "finish", { url }); toast(r.ok ? "Вы вошли в Mastodon" : r.text || "Войти не получилось. Попробуйте ещё раз"); },
   savedFile: ({ ok }) => toast(ok ? "Сохраняем в «Загрузки»" : "Не получилось сохранить файл"),
 };
 window.onNative = (name, data) => events[name]?.(data);
 // Кнопка «Назад» на телефоне. false — приложение можно свернуть.
 window.onBack = () => {
   if (view.open) { closeViewer(); return true; }
-  if (!$("#welcome").hidden) { if (!welcomeStep) return false; showWelcome(welcomeStep - 1); return true; }
   if (!$("#sheet").hidden) { closeSheet(); return true; }
+  if (!$("#welcome").hidden) { if (!welcomeStep) return false; showWelcome(welcomeStep - 1); return true; }
   if (current()) { actions.back(); return true; }
   if (state.tab !== "feed") { actions.tab({ to: "feed" }); return true; }
   return false;
@@ -473,10 +483,10 @@ function openSheet(html) {
   setInert(true);
   anim($("#sheet"), [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
   anim($("#shade"), [{ opacity: 0 }, { opacity: 1 }], 200);
-  ($("#sheet textarea") || $("#sheet button"))?.focus();
+  ($("#sheet textarea") || $("#sheet input[name]") || $("#sheet button"))?.focus();
 }
 function closeSheet() {
-  setInert(false);
+  setInert(!$("#welcome").hidden); // окно могло открыться поверх приветствия
   const hide = () => { $("#sheet").hidden = $("#shade").hidden = true; $("#sheet").innerHTML = ""; };
   const out = anim($("#sheet"), [{ transform: "none" }, { transform: "translateY(100%)" }], 200, true), dim = out && anim($("#shade"), [{ opacity: 1 }, { opacity: 0 }], 200, true);
   if (out) out.onfinish = () => { hide(); out.cancel(); dim.cancel(); }; else hide();
@@ -504,6 +514,7 @@ function redrawActs(id) {
 const actions = {
   ...viewerActions,
   ...peopleActions,
+  ...netActions,
   translate: (d) => translateId(d.id),
   getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
   getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
@@ -552,7 +563,7 @@ const actions = {
     mark(d.id, on);
     refocus(`[data-acts="${CSS.escape(d.id)}"] .like`);
     if (on) anim($(`[data-acts="${CSS.escape(d.id)}"] .like .icon`), [{ transform: "scale(.6)" }, { transform: "scale(1.35)" }, { transform: "none" }], 340);
-    Native.act("like", d.id, on);
+    Nets.act("like", d.id, on);
   },
   repost: (d) => {
     const p = state.posts.get(d.id);
@@ -560,7 +571,7 @@ const actions = {
     openSheet(sheetHead(p.reposted ? "Убрать репост?" : "Сделать репост?") + `<p class="meta">${esc(p.name)}: ${esc(p.text.slice(0, 140))}</p>
       <button class="primary wide" data-do="repostNow" data-id="${esc(d.id)}">${p.reposted ? "Убрать репост" : `Репост в ${esc(NETS[p.net].name)}`}</button>`);
   },
-  repostNow: (d) => { const on = !state.posts.get(d.id).reposted; closeSheet(); markRepost(d.id, on); Native.act("repost", d.id, on); },
+  repostNow: (d) => { const on = !state.posts.get(d.id).reposted; closeSheet(); markRepost(d.id, on); Nets.act("repost", d.id, on); },
   more: (d) => {
     const p = state.posts.get(d.id), id = esc(d.id), who = personId(p), t = TEXTS.get(d.id);
     const line = (attrs, ic, text) => `<button class="line" ${attrs}>${icon(ic)}<span>${text}</span></button>`;
@@ -581,7 +592,7 @@ const actions = {
     refocus(`[data-acts="${CSS.escape(d.id)}"] .save`);
     toast(on ? "Сохранено на телефоне" : "Убрано из сохранённого");
   },
-  original: (d) => closeSheet() || Native.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
+  original: (d) => closeSheet() || Nets.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
   link: (d) => {
     const own = inApp(d.url);
     if (own?.post) return actions.open({ id: own.post, url: d.url });
@@ -595,7 +606,7 @@ const actions = {
   },
   updateLater: () => { setPref("updateLater", { version: state.update.version, at: Date.now() }); closeSheet(); },
   checkUpdate: () => Native.checkUpdate(),
-  copy: () => { Native.copy(Native.report()); toast("Скопировано"); },
+  copy: () => { Native.copy(reportText()); toast("Скопировано"); },
   page: (d) => Native.page(d.net, d.page),
   close: closeSheet,
   choose: (d) => {
@@ -603,15 +614,18 @@ const actions = {
     if (d.key === "ranker") loadAfterPrefs();
     refocus(`[data-key="${d.key}"][data-value="${d.value}"]`);
   },
-  login: (d) => Native.login(d.net),
-  logout: async (d) => { Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
+  login: (d) => (isOpen(d.net) ? openLogin(d.net) : Native.login(d.net)),
+  logout: async (d) => {
+    setPref("joined", prefs.joined.filter((n) => n !== d.net));
+    if (isOpen(d.net)) await askNet(d.net, "logout"); else Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
   cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.at = {}; state.fetched = {}; toast("Загруженные посты удалены"); },
-  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
+  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "joined", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
   wchoose: (d) => { setPref(d.key, d.value); if (d.key === "startTab") state.feed = d.value; applyLook(); showWelcome(2, false); refocus(`#welcome [data-key="${d.key}"][data-value="${d.value}"]`); },
   wdone: () => { setPref("welcomed", true); Object.assign(state, { tab: "feed", stack: [] }); render(false); hideWelcome(); loadFeed(state.feed).then(() => refresh()); },
 };
+const reportText = () => `${Native.report()}${netLog.length ? `\n${netLog.join("\n")}` : ""}`;
 const loadAfterPrefs = () => setTimeout(() => { state.lists.me = []; delete state.at.me; loadFeed("me"); }, 400);
 
 document.addEventListener("click", (e) => {
@@ -640,7 +654,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.onB
 });
 // Что догружать, когда дочитали до конца: ленту, посты человека или найденное
 function morePlace() {
-  if (onFeed()) return active().length && state.lists[state.feed].length ? [[state.feed, active().join(",")]] : null;
+  if (onFeed()) return feeding(state.feed).length && state.lists[state.feed].length ? [[state.feed, feeding(state.feed).join(",")]] : null;
   const r = current();
   if (r?.name === "person" && state.person?.posts.length) return [[r.arg, r.arg.split(":")[0]]];
   if (r?.name === "post" && state.thread?.id === r.arg && state.thread.comments.length) return [[r.arg, r.arg.split(":")[0]]];
@@ -671,14 +685,14 @@ function maybeMore(force = false) {
     }
   } else if (!force && farFromEnd(s)) return;
   for (const [what, all] of morePlace() || []) {
-    const nets = all.split(",").filter((n) => !stopped(n)).join(",");
-    if (!nets) continue;
+    const nets = all.split(",").filter((n) => !stopped(n));
+    if (!nets.length) continue;
     const p = paging.get(what) || { empty: 0 };
     if (p.busy || p.end || visiting.has(what)) continue;
-    Object.assign(p, { busy: true, wait: nets.split(",").length, len: countOf(what) });
+    Object.assign(p, { busy: true, wait: nets.length, len: countOf(what) });
     p.timer = setTimeout(() => { p.busy = false; }, 40e3);
     paging.set(what, p);
-    Native.more(what, nets);
+    Nets.more(what, nets);
   }
 }
 let placeTimer, moreTimer, scrolledAt = 0;
@@ -745,6 +759,7 @@ $("#screen").addEventListener("pointerup", () => {
 });
 $("#screen").addEventListener("pointercancel", () => { if (swipe) swipeEnd(false); });
 
+noteJoined();
 Native.setPrefs(JSON.stringify(prefs));
 render();
 if (prefs.welcomed) loadFeed(state.feed).then(() => refresh()); else showWelcome(0);

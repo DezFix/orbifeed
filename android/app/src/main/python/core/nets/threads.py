@@ -18,6 +18,7 @@ CONFIG = {
     "search": {"p": "https://www.threads.com/search?q={text}&serp_type=default", "u": "https://www.threads.com/search?q={text}&serp_type=default"},
     "post_link": r"^/(?:@[^/]+/post|t)/([\w-]+)",
     "person_link": r"^/@([\w.]+)/?$",
+    "names": r"@[\w.]*\w",  # как выглядит имя в тексте
     "short_codes": True,  # в адресе поста не номер, а его короткая запись
     "capture": "/graphql",
     "exact": False,

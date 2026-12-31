@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, data TEXT, seen REAL);
 CREATE TABLE IF NOT EXISTS found(parent TEXT, id TEXT, data TEXT, seen REAL, PRIMARY KEY(parent, id));
 CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS texts(id TEXT PRIMARY KEY, data TEXT, seen REAL);
+CREATE TABLE IF NOT EXISTS accounts(net TEXT PRIMARY KEY, data TEXT);
+CREATE TABLE IF NOT EXISTS marks(id TEXT PRIMARY KEY, data TEXT);
 CREATE TABLE IF NOT EXISTS prefs(one INTEGER PRIMARY KEY CHECK(one = 1), data TEXT);
 """
 
@@ -256,7 +258,42 @@ class Store:
         """Без net очищает весь кэш, с net убирает посты одной сети. Сохранённое остаётся."""
         with self.lock, self.db:
             like = f"{net}:%" if net else "%"
-            for table in ("posts", "feeds", "comments", "authors", "people", "notices"):
+            for table in ("posts", "feeds", "comments", "authors", "people", "notices", "marks"):
                 self.db.execute(f"DELETE FROM {table} WHERE id LIKE ?", (like,))
             self.db.execute("DELETE FROM found WHERE parent LIKE ?", (like,))
             self.db.execute("DELETE FROM texts")  # в переводах тоже тексты постов
+
+    # ---------- Сети с открытым доступом ----------
+    def accounts(self):
+        """Ключи входа. Наружу их отдаёт только opens.py и только самой сети."""
+        with self.lock:
+            return {net: json.loads(data) for net, data in self.db.execute("SELECT net, data FROM accounts")}
+
+    def set_account(self, net, data):
+        with self.lock, self.db:
+            if data is None:
+                self.db.execute("DELETE FROM accounts WHERE net = ?", (net,))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO accounts VALUES(?,?)", (net, json.dumps(data, ensure_ascii=False)))
+
+    def mark(self, key):
+        """Докуда долистали ленту."""
+        with self.lock:
+            row = self.db.execute("SELECT data FROM marks WHERE id = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_mark(self, key, value):
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO marks VALUES(?,?)", (key, value)) if value else self.db.execute("DELETE FROM marks WHERE id = ?", (key,))
+
+    def listed(self, feed, post_id):
+        with self.lock:
+            return bool(self.db.execute("SELECT 1 FROM feeds WHERE feed = ? AND id = ?", (feed, post_id)).fetchone())
+
+    def forget(self, net, user):
+        """Убрать один источник вместе с его постами. Сохранённое остаётся."""
+        with self.lock, self.db:
+            ids = [r[0] for r in self.db.execute("SELECT id FROM posts WHERE net = ? AND json_extract(data, '$.user') = ?", (net, user))]
+            for table in ("feeds", "comments", "posts"):
+                self.db.executemany(f"DELETE FROM {table} WHERE id = ?", [(i,) for i in ids])
+            self.db.execute("DELETE FROM people WHERE id = ?", (f"{net}:@{user}".lower(),))

@@ -46,6 +46,9 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     @Volatile private var allowedSite: String? = null
     private var files: ValueCallback<Array<Uri>>? = null
 
+    /** Вход на сервере Mastodon: сюда приходит адрес, которым сервер возвращает человека в приложение. */
+    var onAuth: ((String) -> Unit)? = null
+
     val web = WebView(activity)
     private val holder = FrameLayout(activity)
     private var popup: WebView? = null
@@ -206,6 +209,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
     private inner class Client : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
+            onAuth?.let { if (request.isForMainFrame && url.startsWith(AUTH)) { it(url); return true } }
             if (request.url.scheme != "http" && request.url.scheme != "https") return true // приложения из страниц не запускаем
             val safe = secure(url)
             if (request.isForMainFrame && safe != url) { view.loadUrl(safe); return true }
@@ -213,7 +217,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (net != null || !prefs().adblock || request.isForMainFrame) return null
+            if (net != null || onAuth != null || !prefs().adblock || request.isForMainFrame) return null
             val current = page
             if (current != null && Uri.parse(current).host == allowedSite) return null
             if (!blocker.blocks(request.url, current)) return null
@@ -242,6 +246,7 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
 
     companion object {
         const val PICK_FILE = 7
+        const val AUTH = "orbifeed://login"
         private const val PROFILE = "browser"
     }
 }

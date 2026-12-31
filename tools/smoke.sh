@@ -43,7 +43,10 @@ adb shell input keyevent BACK; sleep 3; shot 3b-back-to-x
 python3 tools/tap.py "Закрыть" || echo "Окно входа уже закрыто"; sleep 2
 WAIT=20 tap "Threads"; shot 4-login-threads
 tap "Закрыть"
-tap "Войти позже"; shot 5-feed
+# Прямой запрос с телефона: сайт должен найтись, а его записи попасть в ленту
+tap "RSS"; adb shell input text "github.com/DezFix/orbifeed/releases.atom"; sleep 2; shot 4a-rss
+WAIT=12 tap "Добавить"
+tap "Открыть ленту"; sleep 4; shot 5-feed
 tap "Поиск"; shot 5a-search
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 tap "Настройки"; shot 6-settings

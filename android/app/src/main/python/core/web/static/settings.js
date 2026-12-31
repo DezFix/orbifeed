@@ -52,7 +52,7 @@ const SETTINGS = {
     ["motion", "Анимации", true, "Если в телефоне включено уменьшение движения, анимации отключатся сами."],
   ] },
 };
-const DEFAULTS = { welcomed: false, postTo: NET_IDS, mutedUsers: [], keepLangs: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.filter(Array.isArray).map((i) => [i[0], i[2]]))) };
+const DEFAULTS = { welcomed: false, joined: [], postTo: NET_IDS, mutedUsers: [], keepLangs: [], places: {}, ...Object.fromEntries(Object.values(SETTINGS).flatMap((s) => s.items.filter(Array.isArray).map((i) => [i[0], i[2]]))) };
 const GROUPS = [["Посты", ["feed", "media", "translate"]], ["Вид и защита", ["look", "privacy", "browser"]]];
 let prefs = { ...DEFAULTS, ...window.BOOT.prefs };
 // Раньше тема по умолчанию была как в телефоне. Один раз переводим на тёмную, дальше решает человек
