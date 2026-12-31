@@ -158,6 +158,16 @@ class MainActivity : Activity() {
     private fun loader(net: Net) = loaders.getOrPut(net.id) {
         FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
             tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
+            if (state == "done") for (ms in longArrayOf(300, 2_300)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
+        }
+    }
+
+    /** Имя вошедшего человека берём с уже открытой страницы: лишних обращений к сети нет. */
+    private fun whoAmI(net: Net) {
+        val web = loaders[net.id]?.page?.web ?: return
+        web.evaluateJavascript("(() => { try { return (${net.meJs})() || '' } catch { return '' } })()") { answer ->
+            val user = answer.orEmpty().trim('"')
+            if (user.matches(Regex("[\\w.]{1,30}")) && net.loggedIn()) tell("me", JSONObject().put("net", net.id).put("user", user))
         }
     }
 
@@ -377,6 +387,14 @@ class MainActivity : Activity() {
         @JavascriptInterface fun save(url: String, name: String) = main { saveFile(url, name) }
         @JavascriptInterface fun landscape(on: Boolean) = main {
             requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        /** Просмотр на боку: прячем строку состояния и кнопки. Смахнуть от края, чтобы ненадолго их вернуть. */
+        @JavascriptInterface fun cinema(on: Boolean) = main {
+            root.setBackgroundColor(if (on) Color.BLACK else back())
+            WindowCompat.getInsetsController(window, root).apply {
+                systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+            }
         }
         /** Язык текста определяет сам Android, без сети. Пусто — не понял. */
         @JavascriptInterface fun language(text: String): String {

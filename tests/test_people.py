@@ -178,3 +178,18 @@ def test_big_banner_and_text_from_pieces():
     assert x.big_banner("") == ""
     pieces = {"text_fragments": {"fragments": [{"plaintext": "Козы "}, {"plaintext": "у моря"}]}}
     assert threads.parse(t_body(thread("1", info=pieces, caption=None)))[0]["text"] == "Козы у моря"
+
+
+def test_my_follows(store):
+    # Пока сеть списка не показала, в нём авторы из «Подписок»
+    server.ingest("x", "HomeLatestTimeline", "", "", "", x_body(tweet("1", user="boris"), tweet("2", user="boris"), tweet("3", user="me")))
+    got = store.follows("x", "Me")
+    assert ([p["user"] for p in got["people"]], got["guess"]) == (["boris"], True)
+    users = json.dumps({"entries": [{"itemContent": {"user_results": {"result": x_person("anna")}}}, {"itemContent": {"user_results": {"result": x_person("vera")}}}]})
+    server.ingest("x", "UserByScreenName", "", "", "x:@me/following", json.dumps({"data": {"user": {"result": x_person("me")}}}))
+    assert store.follows("x", "me")["guess"] is True  # на той же странице приходит и сам профиль, это ещё не список
+    assert server.ingest("x", "Following", "", "", "x:@me/following", users) == 2
+    got = store.follows("x", "Me")
+    assert ([p["user"] for p in got["people"]], got["guess"], got["person"]["user"]) == (["anna", "vera"], False, "me")
+    store.add_found("x:?u:а", [], [])
+    assert len(store.follows("x", "me")["people"]) == 2

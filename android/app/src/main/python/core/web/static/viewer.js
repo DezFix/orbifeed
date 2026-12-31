@@ -10,6 +10,11 @@ const slideEl = () => $("#viewer").querySelectorAll(".slide")[view.i];
 const mediaEl = () => slideEl()?.firstElementChild;
 const videoEl = () => { const m = mediaEl(); return m?.tagName === "VIDEO" ? m : null; };
 
+// Телефон на боку: убираем строку состояния и кнопки, чтобы видео досталось всё место
+const lying = matchMedia("(orientation: landscape)");
+const cinema = () => Native.cinema(view.open && lying.matches);
+lying.addEventListener("change", () => { if (view.open) { cinema(); settleSlide(); } });
+
 function openViewer(key, i) {
   const from = MEDIA.get(key);
   if (!from) return;
@@ -26,6 +31,7 @@ function openViewer(key, i) {
       <button class="vtext" data-do="speed" id="vspeed" aria-label="Скорость">1×</button><button class="iconbtn" data-do="rotate" aria-label="Повернуть экран">${icon("rotate")}</button></div></div><div id="vhint" aria-hidden="true"></div>`;
   v.hidden = false;
   v.classList.remove("bare");
+  cinema();
   setInert(true);
   v.querySelectorAll("video").forEach((el) => {
     el.addEventListener("error", () => { if (view.open && el === videoEl()) $("#valt").textContent = "Видео не загрузилось. Ссылки на видео со временем устаревают: обновите ленту и откройте пост снова."; });
@@ -52,6 +58,8 @@ function showSlide(i, moving = true) {
   if (m.type === "video") { v.muted = false; v.playbackRate = view.speed; const at = played.get(v.src); if (at) v.currentTime = at; }
   v.play().catch(() => {});
 }
+// После поворота прежний сдвиг и увеличение уже не подходят к новым размерам
+function settleSlide() { Object.assign(view, { s: 1, x: 0, y: 0 }); if (mediaEl()) mediaEl().style.transform = ""; }
 function drawClock() {
   const v = videoEl();
   if (!v || !view.open) return;
@@ -69,6 +77,7 @@ function closeViewer() {
   view.points.clear();
   clearTimeout(view.hold);
   if (view.wide) Native.landscape(false);
+  cinema();
   setInert(false);
   const box = $("#viewer"), hide = () => { box.hidden = true; box.innerHTML = ""; box.style.cssText = ""; };
   box.querySelectorAll("video").forEach((el) => el.pause());

@@ -24,7 +24,8 @@ CONFIG = {
     # Вкладки на странице человека: конец адреса настоящей страницы. flag — показывать, только если это есть у человека
     "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/with_replies", "flag": ""},
              {"id": "highlights", "name": "Лучшее", "path": "/highlights", "flag": "highlights"}, {"id": "media", "name": "Медиа", "path": "/media", "flag": ""},
-             {"id": "reposts", "name": "Репосты", "path": "/reposts", "flag": ""}],
+             {"id": "reposts", "name": "Репосты", "path": "/reposts", "flag": ""},
+             {"id": "following", "name": "Подписки", "path": "/following", "flag": "own"}],  # own: только для раздела «Мой профиль»
     "search": {"p": "https://x.com/search?q={text}&f=top", "u": "https://x.com/search?q={text}&f=user"},
     # Адреса, которые приложение открывает у себя: пост и человек
     "post_link": r"^/[^/]+/status/(\d+)",
@@ -32,7 +33,7 @@ CONFIG = {
     "names": r"@\w+",  # как выглядит имя в тексте
     "short_codes": False,
     # Какие ответы страницы читать
-    "capture": r"/graphql/[^/]+/(Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|NotificationsTimeline|Search(Timeline|ByRawQuery))",
+    "capture": r"/graphql/[^/]+/(Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|\w*Following\w*|NotificationsTimeline|Search(Timeline|ByRawQuery))",
     "exact": True,
     # Коды, которыми X отказывает самому аккаунту: слишком часто, нужна проверка, заблокирован
     "stops": {"88": "limited", "326": "locked", "64": "suspended"},
@@ -48,6 +49,18 @@ CONFIG = {
       return 'wait';
     }""",
     "media_hosts": [],
+    # Имя вошедшего человека. Несколько способов, потому что сайтов у X два
+    "me_js": """function() {
+      const name = (path) => ((path || '').match(/^\\/(\\w{1,15})\\/?$/) || [])[1];
+      const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+      if (link && name(link.getAttribute('href'))) return name(link.getAttribute('href'));
+      const face = document.querySelector('[data-testid="DashButton_ProfileIcon_Link"] [data-testid^="UserAvatar-Container-"], [data-testid="SideNav_AccountSwitcher_Button"] [data-testid^="UserAvatar-Container-"]');
+      if (face) return face.getAttribute('data-testid').slice('UserAvatar-Container-'.length);
+      const s = window.__INITIAL_STATE__, id = s?.session?.user_id, known = id && s.entities?.users?.entities?.[id]?.screen_name;
+      if (known) return known;
+      const nav = [...document.querySelectorAll('nav a[href^="/"]')].find((a) => ['profile', 'профиль', 'профіль'].includes((a.getAttribute('aria-label') || a.textContent).trim().toLowerCase()));
+      return (nav && name(nav.getAttribute('href'))) || '';
+    }""",
     "own_notices": True,
     # Нажатия на настоящей странице сети. done — получилось, wait — страница ещё не готова.
     # window.__clicked запоминает нажатие, чтобы ничего не нажать и не отправить дважды.

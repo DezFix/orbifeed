@@ -14,6 +14,8 @@ class Net(private val c: JSONObject) {
     val login: String = c.getString("login")
     val notices: String = c.getString("notices")
     val prepareJs: String = c.getString("prepare_js")
+    /** Функция, которая находит на странице имя вошедшего человека. */
+    val meJs: String = c.getString("me_js")
     fun actJs(kind: String): String = c.getJSONObject("acts").getString(kind)
     val capture: String = c.getString("capture")
     /** Адрес ответа однозначно говорит, какая это лента. */

@@ -90,13 +90,14 @@ class Store:
                 self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,?)", (parent, p["id"], start + i))
         return len(replies)
 
-    def add_person(self, page, people, posts):
+    def add_person(self, page, people, posts, whole=False):
         """Страница человека («x:@имя») или её вкладка («x:@имя/media»): он сам и его посты. Чужое, что сеть подмешала, пропускаем."""
         page = page.lower()
         key, _, tab = page.partition("/")
         user = key.split("@", 1)[1]
+        others = [p for p in people if p["id"].lower() != key] if tab == "following" else []
         same = [p for p in people if p["id"].lower() == key]
-        own = [p for p in posts if p["user"].lower() == user or p["by"] or tab == "reposts"]
+        own = [] if tab == "following" else [p for p in posts if p["user"].lower() == user or p["by"] or tab == "reposts"]
         with self.lock, self.db:
             for p in same:
                 row = self.db.execute("SELECT data FROM people WHERE id = ?", (key,)).fetchone()
@@ -107,7 +108,26 @@ class Store:
             for p in own:
                 self._put(p)
                 self.db.execute("INSERT OR IGNORE INTO comments VALUES(?,?,?)", (page, p["id"], p["at"] or p["ts"]))
-        return len(same) + len(own)
+            if whole and tab == "following":  # список пришёл целиком: от кого отписались, того в нём уже нет
+                self.db.execute("DELETE FROM found WHERE parent = ?", (page,))
+            for p in others:
+                self.db.execute("INSERT OR REPLACE INTO found VALUES(?,?,?,?)", (page, p["id"].lower(), json.dumps(p, ensure_ascii=False), time.time()))
+        return len(same) + len(own) + len(others)
+
+    def follows(self, net, user):
+        """На кого подписан сам человек. Если сеть список не показала, берём авторов из «Подписок» (guess)."""
+        key = f"{net}:@{user}".lower()
+        with self.lock:
+            row = self.db.execute("SELECT data FROM people WHERE id = ?", (key,)).fetchone()
+            people = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM found WHERE parent = ? ORDER BY seen", (f"{key}/following",))]
+        guess = not people
+        if guess:
+            seen = {}
+            for p in self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND p.net = ? ORDER BY p.ts DESC", (net,)):
+                if not p["by"] and p["user"].lower() != user.lower():
+                    seen.setdefault(p["user"].lower(), {"id": f"{net}:@{p['user']}", "net": net, "user": p["user"], "name": p["name"], "avatar": p["avatar"], "about": "", "followers": None})
+            people = list(seen.values())
+        return {"person": json.loads(row[0]) if row else None, "people": people, "guess": guess}
 
     def person(self, page):
         page = page.lower()
@@ -140,7 +160,7 @@ class Store:
         else:
             people = []
         with self.lock, self.db:
-            self.db.execute("DELETE FROM found WHERE seen < ?", (time.time() - 86400,))
+            self.db.execute("DELETE FROM found WHERE seen < ? AND parent LIKE '%:?%'", (time.time() - 86400,))  # списки подписок остаются
             for p in people:
                 self.db.execute("INSERT OR REPLACE INTO found VALUES(?,?,?,?)", (query, p["id"].lower(), json.dumps(p, ensure_ascii=False), time.time()))
             start = self.db.execute("SELECT COUNT(*) FROM comments WHERE parent = ?", (query,)).fetchone()[0]
@@ -155,6 +175,9 @@ class Store:
         return {"people": people, "posts": self.comments(query)}
 
     def set_following(self, person_id, on):
+        if not on:
+            with self.lock, self.db:
+                self.db.execute("DELETE FROM found WHERE id = ? AND parent LIKE '%/following'", (person_id.lower(),))
         person = self.person(person_id)["person"]
         if person and person["following"] != on:
             person["following"] = on

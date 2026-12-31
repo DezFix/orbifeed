@@ -47,8 +47,6 @@ small { display: block; color: var(--muted); font-size: 14px; line-height: 1.35;
 .still .pill { transition: none; }
 #nav button { position: relative; flex: 1 1 0; min-width: 0; height: 48px; display: grid; place-items: center; color: var(--muted); border-radius: 10px; }
 #nav button[aria-current] { color: var(--ink); }
-#nav [data-to="compose"] { color: var(--bg); }
-#nav [data-to="compose"] .icon { box-sizing: content-box; padding: 13px 20px; border-radius: 10px; background: var(--ink); }
 #nav button:active .icon { transform: scale(.88); }
 
 .post { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; padding: 0 14px 0 12px; cursor: pointer; }
@@ -197,9 +195,9 @@ input[role="switch"]:checked { background: var(--safe); } input[role="switch"]:c
 button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 
 /* Просмотр фото и видео */
-#viewer { position: absolute; inset: 0; z-index: 3; overflow: hidden; background: rgb(8 13 17); color: #fff; touch-action: none; user-select: none; }
-.track { display: flex; height: 100%; } .slide { flex: 0 0 100%; height: 100%; display: grid; place-items: center; overflow: hidden; }
-.slide img, .slide video { max-width: 100%; max-height: 100dvh; min-width: 0; min-height: 0; } .slide video { width: 100%; height: 100%; object-fit: contain; }
+#viewer { position: fixed; inset: 0; z-index: 3; overflow: hidden; background: rgb(8 13 17); color: #fff; touch-action: none; user-select: none; }
+.track { display: flex; height: 100%; } .slide { flex: 0 0 100%; height: 100%; position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; }
+.slide img, .slide video { max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; } .slide video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .vui { position: absolute; left: 0; right: 0; transition: opacity .15s; } .bare .vui { opacity: 0; pointer-events: none; } .still .vui { transition: none; }
 .vui .iconbtn { margin: 0; flex: none; }
 .vtop { top: 0; display: flex; align-items: center; justify-content: space-between; padding: 8px; background: linear-gradient(rgb(8 13 17 / .7), transparent); }
@@ -214,6 +212,13 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 
 .gpl { flex: none; width: 64px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2.200; stroke-linecap: round; stroke-linejoin: round; } .row .gpl { color: #b32025; } .phone[data-theme="dark"] .row .gpl { color: #ff9a96; }
 .about { display: flex; align-items: center; gap: 16px; padding: 20px 16px 8px; } .about img { border-radius: 22px; }
+/* Окно по центру. Прокручивается только список, кнопки всегда на месте */
+#sheet.middle { inset: 0; margin: auto; width: min(420px, calc(100% - 32px)); height: fit-content; max-height: calc(100% - 48px); display: flex; border-radius: 20px; padding: 20px; will-change: transform, opacity; }
+#updatebox { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.uhead { display: flex; align-items: center; gap: 14px; padding-bottom: 10px; } .uhead img { border-radius: 13px; }
+#updatebox .news { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; } .ufoot { flex: none; }
+.ubar { height: 4px; border-radius: 2px; overflow: hidden; background: var(--panel); visibility: hidden; } .ubar.on { visibility: visible; }
+.ubar i { display: block; height: 100%; background: var(--safe); transform: scaleX(0); transform-origin: left; transition: transform .3s linear; } .still .ubar i { transition: none; }
 .news { margin: 6px 0; padding-left: 20px; } .news li { margin: 6px 0; }
 
 /* Точки толще остальных линий, иначе их не видно */
@@ -225,7 +230,7 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 /* Телефон на боку: панели ниже, ленте больше места */
 @media (max-height: 480px) and (orientation: landscape) {
   #bar { min-height: 48px; padding: 2px 16px; } .tabs button { min-height: 34px; }
-  #nav { padding: 2px 8px; } #nav button, .pill { height: 44px; } .pill { top: 2px; } #nav [data-to="compose"] .icon { padding: 10px 20px; }
+  #nav { padding: 2px 8px; } #nav button, .pill { height: 44px; } .pill { top: 2px; }
 }
 
 /* Сети с открытым доступом */
@@ -237,3 +242,10 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 .veiled.closed .under { display: none; }
 .veil { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; margin: 4px 0 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); text-align: left; overflow-wrap: anywhere; } .veil strong { font-weight: 600; flex: none; }
 .gallery .blur { filter: blur(18px); }
+
+/* Мой профиль */
+.mwrite { padding: 4px 12px 12px; } .mwrite .primary { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.msub { padding: 24px 16px 12px; } .sets .chips + .sub { padding-top: 14px; }
+.chips { display: flex; gap: 8px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x pan-y; }
+.chips button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--panel); font-size: 15px; } .chips button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+.sets .note { padding-left: 26px; padding-right: 26px; }

@@ -13,7 +13,7 @@ function toast(text) {
 }
 
 // ---------- Движение ----------
-const TABS = [["feed", "home", "Лента"], ["notices", "bell", "Уведомления"], ["compose", "plus", "Новый пост"], ["saved", "save", "Сохранённое"], ["settings", "gear", "Настройки"]];
+const TABS = [["feed", "home", "Лента"], ["notices", "bell", "Уведомления"], ["mine", "person", "Мой профиль"], ["saved", "save", "Сохранённое"], ["settings", "gear", "Настройки"]];
 const motion = () => prefs.motion && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // stay — остаться в последнем кадре: иначе спрятанное мелькнёт ещё раз, прежде чем исчезнуть
 const anim = (el, frames, duration, stay = false) => (el && motion() ? el.animate(frames, { duration, easing: "cubic-bezier(.2, .8, .3, 1)", fill: stay ? "forwards" : "none" }) : null);
@@ -35,7 +35,7 @@ const setInert = (on) => { for (const s of ["#bar", "#screen", "#nav"]) $(s).ine
 const refocus = (sel) => $(sel)?.focus({ preventScroll: true });
 
 $("#nav").innerHTML = `<span class="pill"></span>` + TABS.map(([k, ic, label]) =>
-  `<button data-do="${k === "compose" ? k : "tab"}" data-to="${k}" aria-label="${label}">${icon(ic)}</button>`).join("");
+  `<button data-do="tab" data-to="${k}" aria-label="${label}">${icon(ic)}</button>`).join("");
 
 // ---------- Экраны ----------
 const emptyHtml = (t) => `<p class="empty">${t}</p>`;
@@ -112,6 +112,7 @@ const screens = {
       feeding(state.feed).length ? "Постов пока нет. Нажмите «Обновить»." : active().length ? "У подключённых сетей нет рекомендаций." : "Подключите хотя бы одну соцсеть."}</div>` };
   },
   notices: noticesScreen,
+  mine: mineScreen,
   person: personScreen,
   search: searchScreen,
   saved: () => ({ title: "Сохранённое", html: state.saved.map((p) => postHtml(p)).join("") ||
@@ -378,6 +379,8 @@ function soon(what, load) {
 // Что бы ни прочитала оболочка в скрытом окне, обновляем нужный экран
 function loadAny(what, failed) {
   const kind = what.split(":")[1][0];
+  if (isMyList(what)) return drawMine([what.split(":")[0]]);
+  if (kind === "@" && state.tab === "mine" && !current() && isMe(what)) return drawMine([what.split(":")[0]]);
   return kind === "@" ? loadPerson(what, failed) : kind === "!" ? loadNotices() : kind === "?" ? loadFound() : loadThread(what, failed);
 }
 
@@ -408,9 +411,11 @@ const events = {
   },
   look: ({ dark }) => { systemDark = dark; applyLook(); },
   update: (u) => {
+    const same = state.update.state === u.state;
     state.update = u;
-    if (onFeed() || current()?.arg === "updates") render();
-    if ($("#updatebox")) $("#updatebox").innerHTML = updateBox(); else offerUpdate();
+    // Проценты идут часто: в окне меняем только строку и полоску, ленту из-за них не перерисовываем
+    if ($("#updatebox")) drawUpdate(); else offerUpdate();
+    if ((onFeed() && (!same || (state.updateAsked && $("#sheet").hidden))) || current()?.arg === "updates") render();
   },
   moreDone: async ({ what }) => {
     await loading.get(what);
@@ -420,7 +425,7 @@ const events = {
     p.busy = false;
     p.empty = countOf(what) > p.len ? 0 : p.empty + 1;
     if (p.empty >= 2) { p.end = true; if (what === "me" && !countOf(what)) toast("Соцсети пока не прислали ничего нового"); if (!what.includes(":")) setTimeout(() => paging.delete(what), 60e3); }
-    if (current()?.arg === what) render();
+    if (current()?.arg === what || (isMyList(what) && state.tab === "mine" && !current())) render();
     maybeMore();
   },
   thread: ({ post }) => soon(post, () => loadAny(post, false)),
@@ -432,6 +437,7 @@ const events = {
     if (!$("#welcome").hidden) showWelcome(welcomeStep, false); else render();
     if (added) refresh(true);
   },
+  me: ({ net, user }) => setMe(net, user),
   acted: (r) => {
     if (r.kind === "send") return sent(r);
     if (r.ok) return;
@@ -457,11 +463,21 @@ window.onBack = () => {
 
 // ---------- Новая версия ----------
 function updateBox() {
-  const { state: s, version, percent, notes } = state.update, busy = s === "installing" || (state.updateAsked && s === "loading");
-  const line = s === "installing" ? "Устанавливаем. Приложение закроется, откройте его снова." : s === "loading" ? `Скачиваем: ${percent}%` : s === "failed" ? "Не установилось. Попробуйте ещё раз." : s === "found" ? "Нужно скачать около 40 МБ." : "Уже скачано.";
-  return `<h2>Orbifeed ${esc(version)}</h2>${notes?.length ? `<p class="meta">Что нового</p><ul class="news">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
-    <p class="note" role="status">${line}</p><button class="primary wide" data-do="update" ${busy ? "disabled" : ""}>Обновить</button><button class="secondary wide" data-do="updateLater">${busy ? "Скрыть" : "Позже"}</button>`;
+  const { version, notes } = state.update;
+  return `<div class="uhead"><img src="/static/logo.webp" alt="" width="56" height="56"><div><h2>Orbifeed ${esc(version)}</h2><small>${notes?.length ? "Что нового" : "Вышла новая версия"}</small></div></div>
+    ${notes?.length ? `<ul class="news" tabindex="0" aria-label="Что нового">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+    <div class="ufoot"><p class="note" role="status" id="uline"></p><div class="ubar" id="ubar"><i></i></div>
+      <button class="primary wide" data-do="update" id="ugo">Обновить</button><button class="secondary wide" data-do="updateLater" id="ulater"></button></div>`;
 }
+function drawUpdate() {
+  const { state: s, percent } = state.update, busy = s === "installing" || (state.updateAsked && s === "loading");
+  $("#uline").textContent = s === "installing" ? "Устанавливаем. Приложение закроется, откройте его снова." : s === "loading" ? `Скачиваем: ${percent}%` : s === "failed" ? "Не установилось. Попробуйте ещё раз." : s === "found" ? "Нужно скачать около 40 МБ." : "Уже скачано.";
+  $("#ubar").classList.toggle("on", busy);
+  $("#ubar i").style.transform = `scaleX(${s === "installing" ? 1 : (percent || 0) / 100})`;
+  $("#ugo").disabled = busy;
+  $("#ulater").textContent = busy ? "Скрыть" : "Позже";
+}
+function showUpdate() { openSheet(`<div id="updatebox">${updateBox()}</div>`, true); drawUpdate(); }
 // Окно появляется само, но не поверх другого окна и не чаще раза в сутки для одной версии
 function offerUpdate() {
   const { state: s, version } = state.update, later = prefs.updateLater;
@@ -469,26 +485,33 @@ function offerUpdate() {
   if (later?.version === version && Date.now() - later.at < 864e5) return;
   clearTimeout(offerUpdate.timer);
   if (!$("#sheet").hidden || !$("#welcome").hidden || view.open || document.activeElement?.matches("input, textarea")) { offerUpdate.timer = setTimeout(offerUpdate, 3000); return; }
+  // Пока грузится лента, телефон занят и окно выезжало бы рывками. Ждём, но не дольше 15 секунд
+  offerUpdate.since ||= Date.now();
+  if (Object.values(state.busy).some(Boolean) && Date.now() - offerUpdate.since < 15e3) { offerUpdate.timer = setTimeout(offerUpdate, 700); return; }
   state.offered = version;
-  openSheet(`<div id="updatebox">${updateBox()}</div>`);
+  showUpdate();
 }
 
 // ---------- Выезжающее окно ----------
 let lastFocus = null;
-function openSheet(html) {
+// middle — окно по центру: появляется на месте, а не выезжает снизу
+const UNDER = [{ transform: "translateY(100%)" }, { transform: "none" }], MIDDLE = [{ transform: "scale(.94)", opacity: 0 }, { transform: "none", opacity: 1 }];
+function openSheet(html, middle = false) {
   if ($("#sheet").hidden) lastFocus = document.activeElement;
   for (const s of ["#sheet", "#shade"]) $(s).getAnimations().forEach((a) => a.cancel());
   $("#sheet").innerHTML = html;
+  $("#sheet").classList.toggle("middle", middle);
   $("#sheet").hidden = $("#shade").hidden = false;
+  $("#sheet").scrollTop = 0;
   setInert(true);
-  anim($("#sheet"), [{ transform: "translateY(100%)" }, { transform: "none" }], 280);
+  anim($("#sheet"), middle ? MIDDLE : UNDER, middle ? 200 : 280);
   anim($("#shade"), [{ opacity: 0 }, { opacity: 1 }], 200);
-  ($("#sheet textarea") || $("#sheet input[name]") || $("#sheet button"))?.focus();
+  ($("#sheet textarea") || $("#sheet input[name]") || $("#sheet button"))?.focus({ preventScroll: true });
 }
 function closeSheet() {
   setInert(!$("#welcome").hidden); // окно могло открыться поверх приветствия
   const hide = () => { $("#sheet").hidden = $("#shade").hidden = true; $("#sheet").innerHTML = ""; };
-  const out = anim($("#sheet"), [{ transform: "none" }, { transform: "translateY(100%)" }], 200, true), dim = out && anim($("#shade"), [{ opacity: 1 }, { opacity: 0 }], 200, true);
+  const out = anim($("#sheet"), [...($("#sheet").classList.contains("middle") ? MIDDLE : UNDER)].reverse(), 200, true), dim = out && anim($("#shade"), [{ opacity: 1 }, { opacity: 0 }], 200, true);
   if (out) out.onfinish = () => { hide(); out.cancel(); dim.cancel(); }; else hide();
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
 }
@@ -515,6 +538,7 @@ const actions = {
   ...viewerActions,
   ...peopleActions,
   ...netActions,
+  ...mineActions,
   translate: (d) => translateId(d.id),
   getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
   getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
@@ -526,6 +550,7 @@ const actions = {
     if (!dir && d.to === "feed") return toTop();
     if (d.to === "saved") state.saved = remember(await api("saved"));
     state.tab = d.to; render(); slide(dir);
+    if (d.to === "mine") loadMine();
     if (d.to === "notices") {
       if (Date.now() - state.noticesAt > 60e3) { state.noticesAt = Date.now(); NET_IDS.filter((n) => state.on[n] && NETS[n].own_notices).forEach((n) => visit(`${n}:!`)); }
       loadNotices();
@@ -601,7 +626,7 @@ const actions = {
   },
   update: () => {
     state.updateAsked = true;
-    if (!$("#updatebox")) openSheet(`<div id="updatebox">${updateBox()}</div>`);
+    if ($("#updatebox")) drawUpdate(); else showUpdate();
     Native.installUpdate();
   },
   updateLater: () => { setPref("updateLater", { version: state.update.version, at: Date.now() }); closeSheet(); },
@@ -617,9 +642,11 @@ const actions = {
   login: (d) => (isOpen(d.net) ? openLogin(d.net) : Native.login(d.net)),
   logout: async (d) => {
     setPref("joined", prefs.joined.filter((n) => n !== d.net));
+    setPref("me", { ...prefs.me, [d.net]: undefined });
+    delete mine.got[d.net];
     if (isOpen(d.net)) await askNet(d.net, "logout"); else Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
   cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.at = {}; state.fetched = {}; toast("Загруженные посты удалены"); },
-  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "joined", "places", "mutedUsers"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
+  reset: () => { for (const k in DEFAULTS) if (!["welcomed", "joined", "places", "mutedUsers", "me"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
   wchoose: (d) => { setPref(d.key, d.value); if (d.key === "startTab") state.feed = d.value; applyLook(); showWelcome(2, false); refocus(`#welcome [data-key="${d.key}"][data-value="${d.value}"]`); },
@@ -656,6 +683,8 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.onB
 function morePlace() {
   if (onFeed()) return feeding(state.feed).length && state.lists[state.feed].length ? [[state.feed, feeding(state.feed).join(",")]] : null;
   const r = current();
+  // Список X приходит частями, остальные сети отдают его сразу
+  if (!r && state.tab === "mine") return showing().filter((n) => !isOpen(n) && mine.got[n]?.people.length && !mine.got[n].guess).map((n) => [myList(n), n]);
   if (r?.name === "person" && state.person?.posts.length) return [[r.arg, r.arg.split(":")[0]]];
   if (r?.name === "post" && state.thread?.id === r.arg && state.thread.comments.length) return [[r.arg, r.arg.split(":")[0]]];
   if (r?.name === "search" && search.text) return searchKeys().map((k) => [k, k.split(":")[0]]);
@@ -663,7 +692,7 @@ function morePlace() {
 }
 // Догрузка повторяется, пока до конца списка близко и сеть присылает новое. Два пустых ответа подряд — посты кончились.
 const paging = new Map(); // что листаем -> { busy, wait, len, empty, end }
-const countOf = (what) => (what === "me" ? state.lists.me.filter((p) => p.now) : !what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.thread?.id === what ? state.thread.comments : state.person?.id === what ? state.person.posts : []).length;
+const countOf = (what) => (isMyList(what) ? mine.got[what.split(":")[0]]?.people || [] : what === "me" ? state.lists.me.filter((p) => p.now) : !what.includes(":") ? state.lists[what] : what.includes(":?") ? [...search.people, ...search.posts] : state.thread?.id === what ? state.thread.comments : state.person?.id === what ? state.person.posts : []).length;
 // В «Для меня» новое просим, когда заканчиваются посты последнего обновления: ниже уже виденные
 function farFromEnd(s) {
   if (!onFeed() || state.feed !== "me") return s.scrollTop + s.clientHeight < s.scrollHeight - 1600;

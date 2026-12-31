@@ -126,7 +126,20 @@ def thread(s, key, cursor):
     return posts, None
 
 
+def follows(s, user):
+    out, cursor = [], None
+    for _ in range(20):  # до двух тысяч человек
+        got = call(s, "app.bsky.graph.getFollows", {"actor": user, "limit": 100, "cursor": cursor})
+        out += safely(got.get("follows") or [], convert_person)
+        cursor = got.get("cursor")
+        if not cursor:
+            break
+    return out
+
+
 def person(s, user, tab, cursor):
+    if tab == "following":
+        return follows(s, user), [], None
     people = [] if cursor else [convert_person(call(s, "app.bsky.actor.getProfile", {"actor": user}))]
     kind = {"replies": "posts_with_replies", "media": "posts_with_media"}.get(tab, "posts_and_author_threads")
     got = call(s, "app.bsky.feed.getAuthorFeed", {"actor": user, "limit": 50, "cursor": cursor, "filter": kind, "includePins": "true" if not tab else None})

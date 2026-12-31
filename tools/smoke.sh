@@ -49,6 +49,7 @@ WAIT=12 tap "Добавить"
 tap "Открыть ленту"; sleep 4; shot 5-feed
 tap "Поиск"; shot 5a-search
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
+tap "Мой профиль"; shot 5b-mine
 tap "Настройки"; shot 6-settings
 tap "Браузер"
 WAIT=15 tap "Списки блокировки"; shot 7-browser

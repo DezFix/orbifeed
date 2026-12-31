@@ -102,7 +102,7 @@ async function submitNet(form) {
   if (action === "add") { loadFeed("subs"); if (current()?.name === "sources") render(); }
   toast(action === "add" ? `Добавлено: ${r.title}` : `Вы вошли в ${NETS[net].name}`);
 }
-document.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.matches(".netform")) submitNet(e.target); });
+document.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.matches(".netform:not(.meform)")) submitNet(e.target); });
 
 const ABOUT = { bluesky: "Вход по паролю приложения", mastodon: "Вход на странице вашего сервера", rss: "Сайты и блоги, вход не нужен" };
 function accountRow(n) {

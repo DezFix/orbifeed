@@ -337,3 +337,28 @@ def test_endpoint(opens, tmp_path):
     assert c.post("/api/net/x/refresh", json={}, **at).status_code == 404
     assert c.post("/api/net/r/_enter", json={}, **at).json["ok"] is False
     assert c.get("/api/post/b:did:plc:anna%2F1", **at).json == {"comments": [], "post": None}
+
+
+def test_who_i_follow(sky, masto, fake):
+    page = lambda a: {"follows": [{"did": "d2", "handle": "b.example"}]} if a["query"].get("cursor") else {"follows": [{"did": "d1", "handle": "a.example"}], "cursor": "2"}
+    fake.routes["GET /xrpc/app.bsky.graph.getFollows"] = page
+    got = sky.run("b", "visit", {"what": "b:@Me.example/following"})
+    assert got.get("count") == 2, got
+    got = sky.store.follows("b", "me.example")
+    assert [p["user"] for p in got["people"]] == ["a.example", "b.example"] and got["guess"] is False
+    # Отписались в приложении, а потом и сеть прислала новый список целиком
+    sky.store.set_following("b:@a.example", False)
+    assert [p["user"] for p in sky.store.follows("b", "me.example")["people"]] == ["b.example"]
+    fake.routes["GET /xrpc/app.bsky.graph.getFollows"] = lambda a: {"follows": [{"did": "d3", "handle": "c.example"}]}
+    sky.run("b", "visit", {"what": "b:@me.example/following"})
+    assert [p["user"] for p in sky.store.follows("b", "me.example")["people"]] == ["c.example"]
+
+
+def test_who_i_follow_mastodon_pages(masto, fake):
+    human = lambda n: {"id": n, "acct": f"p{n}", "username": f"p{n}", "display_name": ""}
+    fake.routes["GET /api/v1/accounts/lookup"] = lambda a: human("1")
+    fake.routes["GET /api/v1/accounts/1/following"] = lambda a: [human("3")] if a["query"].get("max_id") else (
+        200, [human("2")], {"Link": f'<{fake.url}/api/v1/accounts/1/following?limit=80&max_id=77>; rel="next", <{fake.url}/x?since_id=9>; rel="prev"'})
+    masto.run("m", "visit", {"what": "m:@p1/following"})
+    assert [p["user"] for p in masto.store.follows("m", "p1")["people"]] == ["p2", "p3"]
+    assert fake.last("GET /api/v1/accounts/1/following")["query"]["max_id"] == "77"

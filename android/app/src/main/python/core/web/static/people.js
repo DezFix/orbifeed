@@ -63,7 +63,7 @@ function personScreen(what) {
   return { title: esc(p.name), html: `<div class="person ${net}"><div class="cover">${picture(`${id}!b`, p.banner, "Открыть обложку", p.banner ? `<img src="${esc(p.banner)}" alt="">` : "")}</div>
       <div class="phead">${picture(`${id}!a`, p.avatar, "Открыть фото профиля", avatarHtml(p))}<div class="pbuttons">
         <button class="iconbtn" data-do="personMenu" data-id="${esc(id)}" aria-label="Ещё">${icon("more")}</button>
-        ${can(net, "follow") ? `<button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button>` : ""}</div></div>
+        ${can(net, "follow") && !isMe(id) ? `<button class="${p.following ? "secondary" : "primary"}" data-do="follow" data-id="${esc(id)}" ${known.person ? "" : "disabled"}>${p.following ? "Вы подписаны" : "Подписаться"}</button>` : ""}</div></div>
       <h2>${esc(p.name)}${p.verified ? `<span class="tick" role="img" aria-label="Подтверждённый аккаунт">${icon("check")}</span>` : ""}</h2>
       <small>${esc(nick(net, p.user))} в ${name}${p.follows_you ? `<span class="you">Читает вас</span>` : ""}</small>
       ${p.about ? textBlock(id, net, p.about, "") : ""}${facts.length ? `<div class="pfacts">${facts.join("")}</div>` : ""}

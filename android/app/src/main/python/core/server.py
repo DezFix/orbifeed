@@ -89,6 +89,12 @@ def create_app(key):
     def person(person_id):
         return jsonify(store.person(person_id))
 
+    @app.get("/api/follows/<net>")
+    def follows(net):
+        if net not in NETS and net not in OPEN:
+            abort(404)
+        return jsonify(store.follows(net, request.args.get("user", "")))
+
     @app.get("/media")
     def video():
         return media.stream(request.args.get("u", ""), request.headers.get("Range"))

@@ -183,7 +183,7 @@ class Opens:
         elif rest[:1] == "@":
             user, _, tab = rest[1:].partition("/")
             people, posts, cursor = module.person(s, user, tab, cursor)
-            count = self.store.add_person(what, people, posts)
+            count = self.store.add_person(what, people, posts, whole=first)
         elif rest[:1] == "?":
             people, posts, cursor = module.find(s, rest[1], rest[3:], cursor)
             count = self.store.add_found(what, people, posts)

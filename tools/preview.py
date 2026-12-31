@@ -19,7 +19,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'checkUpdate') later('update', { state: 'ready', version: '0.1.8', percent: 0, notes: ['Профили догружают старые посты', 'Окно с описанием новой версии'] });
   if (name === 'installUpdate') later('update', { state: 'loading', version: '0.1.8', percent: 40 });
   if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
-  if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); }
+  if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); setTimeout(() => onNative('me', { net: a[0], user: { x: 'marina_demo', t: 'marina.demo' }[a[0]] }), 400); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh' && a[0] === 'me') return void fetch('/fake/' + (window.fakeRound = (window.fakeRound || 2) + 1)).then(() => a[1].split(',').forEach((net) => { onNative('feed', { net, feed: 'me' }); onNative('status', { net, feed: 'me', state: 'done' }); }));
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
@@ -48,7 +48,7 @@ def fake_open_nets(shots):
     reply = lambda k, text: {"post": view(k, text, handle="boris-les.example", did="did:plc:b", at=at(0), record={"reply": {"root": {"uri": "x"}, "parent": {"uri": "at://did:plc:anna/app.bsky.feed.post/k00"}}})}
     routes = {"getTimeline": lambda q: {"feed": sky(int(q.get("cursor") or 0)), "cursor": str(int(q.get("cursor") or 0) + 1)}, "getAuthorFeed": lambda q: {"feed": sky()}, "getProfile": lambda q: who,
               "getPostThread": lambda q: {"thread": {**sky()[0], "replies": [reply("r1", "Красиво!"), reply("r2", "Где это?")]}}, "getPosts": lambda q: {"posts": [sky()[0]["post"]]},
-              "searchActors": lambda q: {"actors": [who]}, "searchPosts": lambda q: {"posts": [x["post"] for x in sky()]}, "createRecord": lambda q: {},
+              "getFollows": lambda q: {"follows": [{"did": f"d{i}", "handle": f"friend{i}.bsky.social", "displayName": f"Друг {i}"} for i in range(12)]}, "searchActors": lambda q: {"actors": [who]}, "searchPosts": lambda q: {"posts": [x["post"] for x in sky()]}, "createRecord": lambda q: {},
               "listNotifications": lambda q: {"notifications": [{"uri": "at://a/l/1", "reason": "like", "reasonSubject": "at://did:plc:anna/app.bsky.feed.post/k00", "indexedAt": at(3), "author": who}]}}
     routes["getFeed"] = routes["getTimeline"]
     bluesky.login = lambda data: {"pds": "", "did": "did:plc:me", "user": "me.bsky.social", "access": "", "refresh": ""}
@@ -64,6 +64,7 @@ def fake_open_nets(shots):
         return {"accounts/lookup": bob, "accounts/relationships": [{}], "search": {"accounts": [bob], "statuses": toots}, "notifications": []}.get(
             path, {"ancestors": [], "descendants": []} if path.endswith("context") else toots if path.endswith("7/statuses") else toots[0])
     mastodon.call = masto
+    mastodon.follows = lambda s, user: [mastodon.convert_person({**bob, "acct": f"m{i}@far.example", "display_name": f"Сосед {i}"}) for i in range(3)]
     real = mastodon.server_name
     mastodon.login = lambda data: {"open": real(data["server"]) + "/oauth/authorize"}
     mastodon.finish = lambda url: {"server": "https://mastodon.example", "client_id": "", "client_secret": "", "token": "", "user": "me", "me": "1", "limit": 500}
@@ -116,6 +117,7 @@ if __name__ == "__main__":
     server.ingest("x", "UserTweets", "", "", "x:@marina_demo", x_body(*rich))
     server.ingest("x", "UserMedia", "", "", "x:@marina_demo/media", x_body(*rich))
     server.ingest("x", "UserTweetsAndReplies", "", "", "x:@marina_demo/replies", x_body(tweet("405", "Спасибо, очень красиво!", when=now, legacy={"in_reply_to_status_id_str": "9", "in_reply_to_screen_name": "anna_demo"})))
+    server.ingest("x", "Following", "", "", "x:@marina_demo/following", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}", True)}} for i in range(30)]))
     server.ingest("x", "SearchTimeline", "", "", "x:?u:море", json.dumps([{"user_results": {"result": human(f"sea{i}", f"Море {i}")}} for i in range(4)]))
     server.ingest("x", "SearchTimeline", "", "", "x:?p:море", x_body(*rich))
     server.ingest("t", "", "", "", "t:?u:море", t_body(thread("302")))

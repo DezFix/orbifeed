@@ -1,12 +1,13 @@
 """Mastodon: много отдельных серверов с одним открытым API. Вход идёт на странице своего сервера."""
 import base64
 import hashlib
+import json
 import re
 import secrets
 import uuid
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from ..net_http import Trouble, ask_json
+from ..net_http import Trouble, ask, ask_json
 from .base import answered, as_quote, clean_link, dig, host, new_person, new_post, plain, safely, web_url, when
 
 CONFIG = {
@@ -114,7 +115,23 @@ def account(s, user):
     return same[0]
 
 
+def follows(s, user):
+    """Следующую страницу Mastodon называет только в заголовке ответа."""
+    who, out, after = account(s, user)["id"], [], None
+    for _ in range(25):  # до двух тысяч человек
+        url = f"{s['server']}/api/v1/accounts/{who}/following?limit=80" + (f"&max_id={after}" if after else "")
+        _, head, raw = ask(url, token=s["token"], headers={"Accept": "application/json"})
+        out += safely(json.loads(raw), lambda a: convert_person(a, {"following": True}))
+        more = re.search(r'[?&]max_id=(\d+)[^>]*>;\s*rel="next"', head.get("Link") or "")
+        if not more:
+            break
+        after = more[1]
+    return out
+
+
 def person(s, user, tab, cursor):
+    if tab == "following":
+        return follows(s, user), [], None
     who = account(s, user)
     people, posts = [], []
     if not cursor:
