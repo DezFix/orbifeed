@@ -47,7 +47,7 @@ function mineScreen() {
     const busy = visiting.has(what) || page?.busy || !got;
     const note = n !== "r" && !myName(n) ? "" : busy ? "Загружаем" : !list.length ? `Подписок пока не видно.${n !== "r" ? ` <button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button>${isOpen(n) ? "" : ` <button class="inline" data-do="whoAmI" data-net="${n}">Указать другое имя</button>`}` : ""}` : "";
     const partly = got?.guess && list.length && !busy ? `<p class="note">Полный список ${esc(NETS[n].name)} приложение не получило. Здесь авторы, чьи посты уже были в «Подписках».
-      ${myName(n) ? `<button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button>` : ""}</p>` : "";
+      ${myName(n) ? `<button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button> <button class="inline" data-do="whoAmI" data-net="${n}">Указать другое имя</button>` : ""}</p>` : "";
     return `<h2 class="sub">${esc(NETS[n].name)}${list.length ? `, ${got.guess ? "видно " : ""}${all > list.length ? `${list.length} из ${short(all)}` : list.length}` : ""}</h2>${partly}
       ${list.length ? `<div class="card">${list.map((p) => `<button class="row who ${n}" data-do="person" data-id="${esc(personId(p))}">${avatarHtml(p)}<span><strong>${esc(p.name)}</strong><small>${esc(nick(n, p.user))}</small></span></button>`).join("")}</div>` : ""}
       ${note ? `<p class="empty">${note}</p>` : ""}`;
