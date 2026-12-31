@@ -2,6 +2,9 @@
 const mine = { net: "", got: {} }; // net — чьи подписки показаны, пусто — все
 // Имя в X и Threads оболочка находит на странице сети, у остальных оно известно со входа
 const myName = (n) => (isOpen(n) ? accounts[n]?.user : prefs.me[n]) || "";
+// 0.1.26 принимала за имя заглушку X: забываем её
+if (prefs.me.x === "unknown") setPref("me", { ...prefs.me, x: "" });
+const asked = new Map(); // когда последний раз открывали мою страницу, даже если она не загрузилась
 const isMe = (id) => myName(id.split(":")[0]).toLowerCase() === userOf(id).toLowerCase();
 const myList = (n) => `${n}:@${myName(n)}/following`;
 const isMyList = (what) => what.endsWith("/following");
@@ -26,7 +29,7 @@ function loadMine() {
   // Страница подписок X показывает заодно и профиль. У Threads такой страницы нет, открываем только профиль
   for (const n of myNets()) if (n !== "r" && myName(n)) {
     for (const what of isOpen(n) ? [`${n}:@${myName(n)}`, myList(n)] : [NETS[n].tabs.some((t) => t.id === "following") ? myList(n) : `${n}:@${myName(n)}`])
-      if (Date.now() - (visited.get(what) || 0) > 30 * 60e3 && !visiting.has(what)) visit(what);
+      if (Date.now() - (asked.get(what) || 0) > 30 * 60e3 && !visiting.has(what)) { asked.set(what, Date.now()); visit(what); }
   }
   return drawMine();
 }
@@ -42,7 +45,7 @@ function mineScreen() {
   const part = (n) => {
     const got = mine.got[n], list = got?.people || [], what = myList(n), page = paging.get(what), all = got?.person?.follows;
     const busy = visiting.has(what) || page?.busy || !got;
-    const note = n !== "r" && !myName(n) ? "" : busy ? "Загружаем" : !list.length ? `Подписок пока не видно.${n !== "r" ? ` <button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button>` : ""}` : "";
+    const note = n !== "r" && !myName(n) ? "" : busy ? "Загружаем" : !list.length ? `Подписок пока не видно.${n !== "r" ? ` <button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button>${isOpen(n) ? "" : ` <button class="inline" data-do="whoAmI" data-net="${n}">Указать другое имя</button>`}` : ""}` : "";
     const partly = got?.guess && list.length && !busy ? `<p class="note">Полный список ${esc(NETS[n].name)} приложение не получило. Здесь авторы, чьи посты уже были в «Подписках».
       ${myName(n) ? `<button class="inline" data-do="mySite" data-net="${n}">Открыть на сайте</button>` : ""}</p>` : "";
     return `<h2 class="sub">${esc(NETS[n].name)}${list.length ? `, ${got.guess ? "видно " : ""}${all > list.length ? `${list.length} из ${short(all)}` : list.length}` : ""}</h2>${partly}

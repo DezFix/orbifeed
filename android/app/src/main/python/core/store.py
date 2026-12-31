@@ -308,7 +308,6 @@ class Store:
                 self.db.execute("UPDATE feeds SET pick = ?, why = ? WHERE feed = 'subs' AND id = ?", (now, why, p["id"]))
             if not left:
                 self.db.execute("UPDATE feeds SET pick = 0 WHERE feed = 'subs' AND pick IS NULL")
-                self.db.execute("INSERT OR REPLACE INTO marks VALUES('picked', ?)", (str(now),))
 
     def _best(self, posts, recent, quota, now):
         taste = self._taste()
@@ -355,14 +354,14 @@ class Store:
         return posts
 
     def rest(self, limit=0):
-        """Что в «Главное» не попало за последнее время. limit = 0: только число и сколько секунд назад был прошлый отбор."""
+        """Что в «Главное» не попало за последнее время. limit = 0: только число."""
         sql = "FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND f.pick = 0 AND p.ts > ?"
         since = (int(time.time() - WINDOW),)
         if limit:
             return self._posts(f"SELECT p.data {sql} ORDER BY p.ts DESC LIMIT ?", (*since, limit))
         with self.lock:
             count = self.db.execute(f"SELECT COUNT(*) {sql}", since).fetchone()[0]
-        return {"count": count, "gap": int(time.time() - float(self.mark("picked") or 0))}
+        return {"count": count}
 
     def set_saved(self, post_id, on):
         post = self.post(post_id)

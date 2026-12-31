@@ -158,7 +158,7 @@ class MainActivity : Activity() {
     private fun loader(net: Net) = loaders.getOrPut(net.id) {
         FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
             tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
-            if (state == "done") for (ms in longArrayOf(300, 2_300)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
+            if (state == "done") for (ms in longArrayOf(300, 1_500, 2_700)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
         }
     }
 

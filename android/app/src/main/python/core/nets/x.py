@@ -54,8 +54,10 @@ CONFIG = {
       const name = (path) => ((path || '').match(/^\\/(\\w{1,15})\\/?$/) || [])[1];
       const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
       if (link && name(link.getAttribute('href'))) return name(link.getAttribute('href'));
-      const face = document.querySelector('[data-testid="DashButton_ProfileIcon_Link"] [data-testid^="UserAvatar-Container-"], [data-testid="SideNav_AccountSwitcher_Button"] [data-testid^="UserAvatar-Container-"]');
-      if (face) return face.getAttribute('data-testid').slice('UserAvatar-Container-'.length);
+      // Пока имя не загрузилось, X пишет на его месте unknown. Это чужой заблокированный аккаунт
+      const face = [...document.querySelectorAll('[data-testid="DashButton_ProfileIcon_Link"] [data-testid^="UserAvatar-Container-"], [data-testid="SideNav_AccountSwitcher_Button"] [data-testid^="UserAvatar-Container-"]')]
+        .map((e) => e.getAttribute('data-testid').slice('UserAvatar-Container-'.length)).find((n) => /^\\w{1,15}$/.test(n) && n !== 'unknown');
+      if (face) return face;
       const s = window.__INITIAL_STATE__, id = s?.session?.user_id, known = id && s.entities?.users?.entities?.[id]?.screen_name;
       if (known) return known;
       const nav = [...document.querySelectorAll('nav a[href^="/"]')].find((a) => ['profile', 'профиль', 'профіль'].includes((a.getAttribute('aria-label') || a.textContent).trim().toLowerCase()));

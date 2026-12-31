@@ -44,12 +44,7 @@ async function pickPosts(left, least = 0) {
   await loadFeed("subs");
 }
 // Сеть закончила загрузку. Решаем сразу, не дожидаясь медленных, но оставляем им место
-async function pickAfter(left) {
-  if (left) return pickPosts(left);
-  const { gap } = await api("rest"), nets = feeding("subs").filter((n) => !isOpen(n) && !stopped(n) && !state.trouble[n]);
-  // Давно не заходили: первая страница X и Threads покрывает только последний час, поэтому один раз листаем глубже
-  if (gap > 2 * 3600 && nets.length) { await pickPosts(1); deeper(nets, 0); } else await pickPosts(0);
-}
+const pickAfter = (left) => pickPosts(left);
 function deeper(nets, least) {
   if (paging.get("subs")?.busy) return;
   const p = { busy: true, wait: nets.length, len: countOf("subs"), empty: 0 };
