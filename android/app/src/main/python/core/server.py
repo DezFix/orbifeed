@@ -4,6 +4,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import threading
 
 from flask import Flask, abort, jsonify, make_response, redirect, render_template, request, send_file
@@ -184,7 +185,7 @@ def ingest(net, url, page, feed, post, body, round=0):
     if what == "!":
         return store.add_notices(module.notices(body))
     if what == "@":
-        return store.add_person(post, module.people(body), module.parse(body, every=True))
+        return store.add_person(post, module.people(body, listed="following" in url.partition("?")[0].lower()), module.parse(body, every=True))
     if what == "?":
         return store.add_found(post, module.people(body), module.parse(body))
     posts = module.parse(body, every=bool(post))
@@ -198,6 +199,15 @@ def ingest(net, url, page, feed, post, body, round=0):
             return 0
         store.add_feed(name, posts, round)
     return len(posts)
+
+
+def who(net, body):
+    """Ответ сети «кто вошёл»: возвращает имя и запоминает профиль, если он там есть."""
+    name = NETS[net].me(body)
+    if not re.fullmatch(r"\w{1,30}", name):
+        return ""
+    store.add_person(f"{net}:@{name}", NETS[net].people(body), [])
+    return name
 
 
 def feed_of(net, url, page, feed):

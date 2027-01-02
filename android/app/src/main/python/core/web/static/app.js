@@ -460,7 +460,7 @@ const events = {
     if (!$("#welcome").hidden) showWelcome(welcomeStep, false); else render();
     if (added) refresh(true);
   },
-  me: ({ net, user }) => setMe(net, user),
+  me: gotMe,
   found: foundMe,
   // Ссылка из другого приложения
   link: ({ url }) => {

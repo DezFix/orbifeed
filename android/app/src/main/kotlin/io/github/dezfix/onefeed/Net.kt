@@ -22,6 +22,9 @@ class Net(private val c: JSONObject) {
         val id = Regex(pattern).find(CookieManager.getInstance().getCookie(origins.first()).orEmpty())?.groupValues?.get(1) ?: return null
         return c.getString("me_url").replace("{id}", id)
     }
+    /** Каким адресом заканчивается ответ сети о том, кто вошёл. */
+    private val meAnswer = c.getString("me_answer").ifEmpty { null }?.let { Regex(it) }
+    fun tellsMe(url: String) = meAnswer?.containsMatchIn(url.substringBefore('?')) == true
     val personLink: String = c.getString("person_link")
     fun actJs(kind: String): String = c.getJSONObject("acts").getString(kind)
     val capture: String = c.getString("capture")

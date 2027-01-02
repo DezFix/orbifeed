@@ -222,6 +222,17 @@ class MainActivity : Activity() {
         val post = from.post
         val net = from.net
         val round = from.round
+        // Страница сама спросила у сети, кто вошёл: это самый надёжный источник имени. К ленте такой ответ не относится
+        if (net.tellsMe(c.url) && c.stop.isEmpty()) {
+            val what = c.url.substringBefore('?').substringAfterLast('/')
+            if (c.body.isEmpty()) return Log.add(net.name, "$what, код ${c.status}, имени нет")
+            worker.execute {
+                val user = try { core.callAttr("who", net.id, c.body).toString() } catch (e: Exception) { Log.add(net.name, "ошибка разбора ${e.javaClass.simpleName}"); "" }
+                Log.add(net.name, "$what, код ${c.status}, ${if (user.isEmpty()) "имени нет" else "имя найдено"}")
+                if (user.isNotEmpty() && net.loggedIn()) tell("me", JSONObject().put("net", net.id).put("user", user))
+            }
+            return
+        }
         if (post.endsWith(":@")) { refused(net, c); return } // страница открыта только ради имени
         if (refused(net, c)) return Log.add(net.name, "отказ, код ${c.status} ${c.stop}")
         worker.execute {

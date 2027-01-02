@@ -23,6 +23,12 @@ function once(what) {
   asked.set(what, Date.now());
   return true;
 }
+// Страница сети сказала, кто вошёл. Это вернее имени, которое вписал человек
+function gotMe({ net, user }) {
+  visiting.delete(`${net}:@`);
+  if (myName(net).toLowerCase() !== user.toLowerCase()) return setMe(net, user);
+  if (state.tab === "mine" && !current() && !mine.got[net]?.person) drawMine([net]);
+}
 // X ответил, чей это аккаунт. Пустое имя — не сказал
 function foundMe({ net, user }) {
   visiting.delete(`${net}:@`);
@@ -65,7 +71,7 @@ function mineScreen() {
     const user = myName(n), p = mine.got[n]?.person, name = esc(NETS[n].name);
     if (!user) return `<button class="row who ${n}" data-do="whoAmI" data-net="${n}">${avatarHtml({ net: n, name: "?", avatar: "" })}<span><strong>${name}</strong><small>${visiting.has(`${n}:@`) ? "Узнаём ваше имя" : NETS[n].finds_me ? "Имя узнать не получилось. Нажмите, чтобы указать самому" : "Имя появится после загрузки ленты. Нажмите, чтобы указать самому"}</small></span></button>`;
     return `<button class="row who ${n}" data-do="person" data-id="${esc(`${n}:@${user}`)}">${avatarHtml(p || { net: n, name: user, avatar: "" })}<span><strong>${esc(p?.name || user)}</strong>
-      <small>${esc(nick(n, user))} в ${name}${p?.followers != null ? `, ${short(p.followers)} читают` : !p && (visiting.has(myList(n)) || visiting.has(`${n}:@${user}`)) ? ". Загружаем профиль" : ""}</small></span></button>`;
+      <small>${esc(nick(n, user))} в ${name}${p?.followers != null ? `, ${short(p.followers)} читают` : !p && (visiting.has(myList(n)) || visiting.has(`${n}:@${user}`)) ? ". Загружаем профиль" : !p && NETS[n].finds_me && !visiting.has(`${n}:@`) ? ". Профиль не загрузился, проверьте имя" : ""}</small></span></button>`;
   };
   const part = (n) => {
     const got = mine.got[n], list = got?.people || [], what = myList(n), page = paging.get(what), all = got?.person?.follows;

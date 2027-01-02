@@ -33,11 +33,11 @@ CONFIG = {
     "names": r"@\w+",  # как выглядит имя в тексте
     "short_codes": False,
     # Какие ответы страницы читать
-    "capture": r"/graphql/[^/]+/(Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|\w*Following\w*|NotificationsTimeline|Search(Timeline|ByRawQuery))",
+    "capture": r"/1\.1/account/settings\.json|/graphql/[^/]+/(viewerQuery|Viewer(?![A-Za-z])|Home\w*Timeline|TweetDetail|User\w*(Timeline|Tweets|Media)|UserByScreenName|\w*[Ff]ollowing\w*|NotificationsTimeline|Search(Timeline|ByRawQuery))",
     "exact": True,
     # Коды, которыми X отказывает самому аккаунту: слишком часто, нужна проверка, заблокирован
     "stops": {"88": "limited", "326": "locked", "64": "suspended"},
-    "marker": ["tweet_results", "followers_count", "relationship_counts", "notification_icon"],
+    "marker": ["tweet_results", "followers_count", "relationship_counts", "notification_icon", "screen_name"],
     # Обе ленты живут на одной странице, во вкладках
     "prepare_js": """function(feed) {
       const tabs = document.querySelectorAll('[role="tablist"] [role="tab"]');
@@ -51,6 +51,8 @@ CONFIG = {
     "media_hosts": [],
     # Имя вошедшего человека: в куках лежит номер аккаунта, а страница с номером сама переходит на его профиль
     "me_js": "",
+    # Ещё надёжнее: каждая страница X сама спрашивает, кто вошёл. viewerQuery — новый сайт, остальные — прежний
+    "me_answer": r"/(viewerQuery|Viewer|account/settings\.json)$",
     "me_cookie": r'twid="?u(?:=|%3D)(\d+)',
     "me_url": "https://x.com/i/user/{id}",
     "own_notices": True,
@@ -114,17 +116,30 @@ def parse(text, every=False):
     return safely(items, lambda i: convert(dig(i, "tweet_results", "result")))
 
 
-def people(text):
-    """Профиль с описанием и числом читателей. Годится и для страницы человека, и для поиска людей."""
+def me(text):
+    """Имя вошедшего человека из ответа «кто я» (me_answer)."""
+    for doc in documents(text):
+        for key in ("viewer", "viewer_v2"):
+            u = dig(doc, "data", key, "user_results", "result") or {}
+            name = dig(u, "core", "screen_name") or dig(u, "legacy", "screen_name")
+            if name:
+                return name
+        if isinstance(doc, dict) and isinstance(doc.get("screen_name"), str):
+            return doc["screen_name"]
+    return ""
+
+
+def people(text, listed=False):
+    """Профиль с описанием и числом читателей. Годится и для страницы человека, и для поиска людей. listed: список подписок, в нём числа может не быть."""
     found = [dig(u, key, "result") for doc in documents(text) for key in ("user", "user_results", "user_result_by_screen_name") for u in walk(doc, key)]
-    return safely([u for u in found if u], convert_person)
+    return safely([u for u in found if u], lambda u: convert_person(u, listed))
 
 
-def convert_person(u):
+def convert_person(u, listed=False):
     old = u.get("legacy") or {}
     user = dig(u, "core", "screen_name") or old.get("screen_name")
     counts = u.get("relationship_counts") or {"followers": old.get("followers_count"), "following": old.get("friends_count")}
-    if not user or counts.get("followers") is None:
+    if not user or (counts.get("followers") is None and not listed):
         return None
     about = dig(u, "profile_bio", "description") or old.get("description") or ""
     for link in dig(u, "profile_bio", "entities", "description", "urls") or dig(old, "entities", "description", "urls") or []:
@@ -135,7 +150,7 @@ def convert_person(u):
     return new_person(
         "x", user, url=f"https://x.com/{user}", name=html.unescape(dig(u, "core", "name") or old.get("name") or user),
         avatar=web_url(dig(u, "avatar", "image_url") or old.get("profile_image_url_https")).replace("_normal.", "_400x400."),
-        banner=big_banner(web_url(dig(u, "banner", "image_url") or old.get("profile_banner_url"))), about=html.unescape(about), followers=counts["followers"],
+        banner=big_banner(web_url(dig(u, "banner", "image_url") or old.get("profile_banner_url"))), about=html.unescape(about), followers=counts.get("followers"),
         follows=counts.get("following"), following=known(ties.get("following")), follows_you=known(ties.get("followed_by")),
         closed=known(dig(u, "privacy", "protected"), old.get("protected")),
         verified=known(u.get("is_blue_verified"), dig(u, "verification", "is_blue_verified"), dig(u, "verification", "verified"), old.get("verified")),
