@@ -33,7 +33,7 @@ WHOLE = {"feeds": ["subs", "me"], "can": ["like", "repost", "follow", "send", "r
 def public_nets():
     keys = ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "profile", "tabs", "short_codes", "own_notices", "media_hosts", "names")
     pages = {n: {**{k: m.CONFIG[k] for k in keys}, **WHOLE, "open": False, "finds_me": bool(m.CONFIG["me_url"])} for n, m in NETS.items()}
-    return {**pages, **{n: {**{k: m.CONFIG[k] for k in (*keys, *WHOLE)}, "open": True} for n, m in OPEN.items()}}
+    return {**pages, **{n: {**{k: m.CONFIG[k] for k in (*keys, *WHOLE)}, "open": True, "finds_me": False} for n, m in OPEN.items()}}
 
 
 def nets_json():
