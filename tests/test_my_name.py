@@ -1,18 +1,21 @@
-"""Имя вошедшего человека на странице X. Функция работает на странице, поэтому проверяем её в node."""
-import json
-import shutil
-import subprocess
+"""Номер вошедшего человека в куках X: по нему приложение узнаёт имя."""
+import re
 
 import pytest
-from core.nets import x
+from core.nets import NETS, x
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="нет node")
-@pytest.mark.parametrize("faces, link, name", [
-    (["unknown"], None, ""), (["unknown", "marina_demo"], None, "marina_demo"), (["marina_demo"], None, "marina_demo"), (["unknown"], "/marina_demo", "marina_demo"), ([], None, "")])
-def test_placeholder_is_not_a_name(faces, link, name):
-    page = """const el = (k, v) => ({ getAttribute: (a) => (a === k ? v : null), textContent: "" });
-    const window = {}, faces = %s, link = %s;
-    const document = { querySelector: () => link && el("href", link), querySelectorAll: (s) => (s.includes("UserAvatar") ? faces.map((f) => el("data-testid", "UserAvatar-Container-" + f)) : []) };
-    console.log((%s)());""" % (json.dumps(faces), json.dumps(link), x.CONFIG["me_js"])
-    assert subprocess.run(["node", "-e", page], capture_output=True, text=True, check=True).stdout.strip() == name
+@pytest.mark.parametrize("cookies, number", [("a=1; twid=u%3D783214; b=2", "783214"), ('twid="u=12"', "12"), ("auth_token=zz", None)])
+def test_account_number(cookies, number):
+    found = re.search(x.CONFIG["me_cookie"], cookies)
+    assert (found and found[1]) == number
+
+
+def test_name_is_taken_only_from_a_profile_address():
+    name = lambda path: (re.match(x.CONFIG["person_link"], path) or [None, None])[1]
+    assert name("/marina_demo") == "marina_demo"
+    assert [name(p) for p in ("/i/user/783214", "/home", "/login", "/i/flow/login")] == [None] * 4
+
+
+def test_every_page_net_describes_it():
+    assert all({"me_js", "me_cookie", "me_url", "person_link"} <= set(m.CONFIG) for m in NETS.values())

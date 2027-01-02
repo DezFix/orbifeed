@@ -83,6 +83,7 @@ class MainActivity : Activity() {
             setBackgroundColor(back()) // иначе WebView белый, пока грузится страница
         }
         root.addView(ui, FrameLayout.LayoutParams(-1, -1))
+        if (state == null) take(intent)
         worker.execute {
             try {
                 // Картинки Threads приложение скачивает само. Без этого оно качало бы их заново при каждом показе
@@ -158,7 +159,7 @@ class MainActivity : Activity() {
     private fun loader(net: Net) = loaders.getOrPut(net.id) {
         FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
             tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
-            if (state == "done") for (ms in longArrayOf(300, 1_500, 2_700)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
+            if (state == "done" && net.meJs.isNotEmpty()) for (ms in longArrayOf(300, 1_500, 2_700)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
         }
     }
 
@@ -171,6 +172,46 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Спрашивает у сети имя по номеру аккаунта: страница с номером сама переходит на профиль. Пустое имя — не узнали. */
+    private fun findMe(net: Net) {
+        val answer = { user: String -> Log.add(net.name, if (user.isEmpty()) "имя не найдено" else "имя найдено"); tell("found", JSONObject().put("net", net.id).put("user", user)) }
+        val url = net.meUrl()
+        if (url == null || !net.loggedIn() || !NetPage.supported() || paused(net)) return answer("")
+        val p = postPage(net, "@")
+        p.post = "${net.id}:@"
+        p.got = false
+        val name = "((location.pathname.match(new RegExp(${quote(net.personLink)})) || [])[1] || '')"
+        p.poll(p.start(url), "($name ? 'done' : 'wait')", 40) { ok ->
+            if (!ok) { p.rest(); return@poll answer("") }
+            p.web.evaluateJavascript(name) { p.rest(); answer(it.orEmpty().trim('"')) }
+        }
+    }
+
+    // ---------- Ссылки из других приложений ----------
+    private var ready = false
+    private var arrived: String? = null
+
+    private fun take(intent: Intent?) {
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        arrived = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> Regex("https?://\\S+").find(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())?.value ?: return tell("link", JSONObject().put("url", ""))
+            else -> return
+        }
+        deliver()
+    }
+
+    /** Экраны ещё могут загружаться: тогда ссылка ждёт их. */
+    private fun deliver() {
+        if (!ready) return
+        val url = arrived ?: return
+        arrived = null
+        panel?.close()
+        tell("link", JSONObject().put("url", url))
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); take(intent) }
+
     /** Посты открываются в одном скрытом окне, списки (люди, поиск) в другом: вернувшись к списку, его можно листать дальше. */
     private fun postPage(net: Net, what: String): NetPage = (net.id + if (what.substringAfter(":").firstOrNull()?.isDigit() == true) ":post" else ":list").let { key ->
         postPages.getOrPut(key) { makePage(net) { postPages.remove(key) }.also { p -> p.expired = { postPages.remove(key)?.destroy() } } }
@@ -181,6 +222,7 @@ class MainActivity : Activity() {
         val post = from.post
         val net = from.net
         val round = from.round
+        if (post.endsWith(":@")) { refused(net, c); return } // страница открыта только ради имени
         if (refused(net, c)) return Log.add(net.name, "отказ, код ${c.status} ${c.stop}")
         worker.execute {
             var count = 0
@@ -337,7 +379,7 @@ class MainActivity : Activity() {
         private fun main(action: () -> Unit) = runOnUiThread(action)
         @JavascriptInterface fun logins(): String = this@MainActivity.logins().toString()
         @JavascriptInterface fun dark(): Boolean = systemDark()
-        @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready"); main { if (prefs.updates) updater.check() } }
+        @JavascriptInterface fun ready() { android.util.Log.i(TAG, "ui-ready"); main { ready = true; deliver(); if (prefs.updates) updater.check() } }
         @JavascriptInterface fun setPrefs(json: String) = main {
             val p = JSONObject(json)
             prefs = Prefs(p.optBoolean("adblock", true), p.optBoolean("https", true), p.optBoolean("forget", true), p.optString("openIn") != "system", p.optBoolean("hideApp"), p.optString("theme", "dark"), p.optBoolean("updates", true))
@@ -359,6 +401,18 @@ class MainActivity : Activity() {
                 else if (net != null && ":" !in feed && net.loggedIn() && NetPage.supported()) loader(net).let { l -> l.reopen(feed) { l.page?.takeIf { !paused(net) }?.let { scroll(it, SCROLLS, done = done) } ?: done() } }
                 else done()
             }
+        }
+        @JavascriptInterface fun findMe(id: String) = main { nets[id]?.let { this@MainActivity.findMe(it) } }
+        /** Разрешил ли человек открывать у нас ссылки сетей. До Android 12 система спрашивает сама при нажатии. */
+        @JavascriptInterface fun linksOn(): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < 31) return true
+            val now = getSystemService(android.content.pm.verify.domain.DomainVerificationManager::class.java).getDomainVerificationUserState(packageName) ?: return false
+            return now.isLinkHandlingAllowed && now.hostToStateMap.values.any { it != android.content.pm.verify.domain.DomainVerificationUserState.DOMAIN_STATE_NONE }
+        }
+        @JavascriptInterface fun linkSettings() = main {
+            val us = Uri.parse("package:$packageName")
+            try { startActivity(Intent(if (android.os.Build.VERSION.SDK_INT >= 31) android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, us)) }
+            catch (_: Exception) { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, us)) }
         }
         /** Телефон в режиме экономии заряда. */
         @JavascriptInterface fun saver(): Boolean = getSystemService(android.os.PowerManager::class.java).isPowerSaveMode

@@ -17,6 +17,18 @@ function setMe(net, user) {
   delete mine.got[net];
   if (state.tab === "mine" && !current()) loadMine(); // раздел открыт и ждал имени
 }
+// Не чаще раза в полчаса, даже если не получилось
+function once(what) {
+  if (Date.now() - (asked.get(what) || 0) < 30 * 60e3) return false;
+  asked.set(what, Date.now());
+  return true;
+}
+// X ответил, чей это аккаунт. Пустое имя — не сказал
+function foundMe({ net, user }) {
+  visiting.delete(`${net}:@`);
+  if (user && myName(net).toLowerCase() !== user.toLowerCase()) return setMe(net, user);
+  if (myName(net)) visitMine(net); else if (state.tab === "mine" && !current()) render();
+}
 async function readMine(n) {
   mine.got[n] = n === "r" ? { people: accounts.r.sources.map((s) => ({ net: "r", user: s.user, name: s.title, avatar: s.icon })) } : await api(`follows/${n}?user=${encodeURIComponent(myName(n))}`);
 }
@@ -25,22 +37,35 @@ async function drawMine(nets = myNets()) {
   await moving;
   if (state.tab === "mine" && !current()) render();
 }
-function loadMine() {
-  // Страница подписок X показывает заодно и профиль. У Threads такой страницы нет, открываем только профиль
-  for (const n of myNets()) if (n !== "r" && myName(n)) {
-    for (const what of isOpen(n) ? [`${n}:@${myName(n)}`, myList(n)] : [NETS[n].tabs.some((t) => t.id === "following") ? myList(n) : `${n}:@${myName(n)}`])
-      if (Date.now() - (asked.get(what) || 0) > 30 * 60e3 && !visiting.has(what)) { asked.set(what, Date.now()); visit(what); }
+async function loadMine() {
+  await drawMine();
+  for (const n of myNets()) {
+    if (NETS[n].finds_me && !mine.got[n]?.person && once(`${n}:@`)) { visiting.add(`${n}:@`); Native.findMe(n); } else visitMine(n);
   }
-  return drawMine();
+  if (state.tab === "mine" && !current()) render();
+}
+function visitMine(n) {
+  // Страница подписок X показывает заодно и профиль. У Threads такой страницы нет, открываем только профиль
+  if (n === "r" || !myName(n)) return;
+  for (const what of isOpen(n) ? [`${n}:@${myName(n)}`, myList(n)] : [NETS[n].tabs.some((t) => t.id === "following") ? myList(n) : `${n}:@${myName(n)}`])
+    if (!visiting.has(what) && once(what)) visit(what);
+}
+// Мою страницу сеть не показала. Подписки могли не открыться, а сам профиль — открыться, пробуем его
+async function mineFailed(what) {
+  const n = what.split(":")[0], me = `${n}:@${myName(n)}`;
+  await readMine(n);
+  if (mine.got[n].person) return;
+  if (isMyList(what) && once(me)) return visit(me);
+  toast(`${NETS[n].name} не показал профиль @${myName(n)}. Проверьте имя или попробуйте позже`);
 }
 function mineScreen() {
   const nets = myNets(), people = nets.filter((n) => n !== "r"), write = writers().length;
   if (!nets.length) return { title: "Мой профиль", html: `<div class="sets"><div class="card">${rowHtml('data-do="go" data-to="accounts"', "Подключить соцсеть", "Здесь появятся ваши профили и подписки", "person")}</div></div>` };
   const mineRow = (n) => {
     const user = myName(n), p = mine.got[n]?.person, name = esc(NETS[n].name);
-    if (!user) return `<button class="row who ${n}" data-do="whoAmI" data-net="${n}">${avatarHtml({ net: n, name: "?", avatar: "" })}<span><strong>${name}</strong><small>Имя появится после загрузки ленты. Нажмите, чтобы указать самому</small></span></button>`;
+    if (!user) return `<button class="row who ${n}" data-do="whoAmI" data-net="${n}">${avatarHtml({ net: n, name: "?", avatar: "" })}<span><strong>${name}</strong><small>${visiting.has(`${n}:@`) ? "Узнаём ваше имя" : NETS[n].finds_me ? "Имя узнать не получилось. Нажмите, чтобы указать самому" : "Имя появится после загрузки ленты. Нажмите, чтобы указать самому"}</small></span></button>`;
     return `<button class="row who ${n}" data-do="person" data-id="${esc(`${n}:@${user}`)}">${avatarHtml(p || { net: n, name: user, avatar: "" })}<span><strong>${esc(p?.name || user)}</strong>
-      <small>${esc(nick(n, user))} в ${name}${p?.followers != null ? `, ${short(p.followers)} читают` : ""}</small></span></button>`;
+      <small>${esc(nick(n, user))} в ${name}${p?.followers != null ? `, ${short(p.followers)} читают` : !p && (visiting.has(myList(n)) || visiting.has(`${n}:@${user}`)) ? ". Загружаем профиль" : ""}</small></span></button>`;
   };
   const part = (n) => {
     const got = mine.got[n], list = got?.people || [], what = myList(n), page = paging.get(what), all = got?.person?.follows;
@@ -69,5 +94,8 @@ document.addEventListener("submit", (e) => {
   const { net } = e.target.dataset, user = new FormData(e.target).get("user").trim().replace(/^@/, "");
   if (!new RegExp(`^(?:${NETS[net].names})$`).test(`@${user}`)) return void (e.target.querySelector(".wrong").textContent = "Такого имени быть не может. Проверьте буквы.");
   closeSheet();
-  setMe(net, user);
+  for (const what of [`${net}:@${user}`, `${net}:@${user}/following`]) asked.delete(what); // человек ждёт ответа прямо сейчас
+  asked.set(`${net}:@`, Date.now());
+  if (myName(net).toLowerCase() === user.toLowerCase()) visitMine(net); else setMe(net, user);
+  render();
 });

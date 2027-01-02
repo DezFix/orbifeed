@@ -57,6 +57,16 @@ adb shell am start -W -n io.github.dezfix.onefeed/.MainActivity; sleep 4; shot 5
 tap "Поиск"; shot 5a-search
 adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2
 tap "Мой профиль"; shot 5b-mine
+# Ссылка из другого приложения: Android должен отдать её нам, а мы — показать страницу
+P=io.github.dezfix.onefeed
+adb shell pm set-app-links-user-selection --user 0 --package $P true all
+adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://x.com/XDevelopers" | tee shots/link.txt
+sleep 12; shot 5d-link
+adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tee -a shots/link.txt | grep -q $P || { echo "Ссылка открылась не у нас"; fail=1; }
+tap "Закрыть"
+adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://bsky.app/profile/bsky.app"
+sleep 10; shot 5e-shared
+tap "Закрыть"
 tap "Настройки"; shot 6-settings
 tap "Браузер"
 WAIT=15 tap "Списки блокировки"; shot 7-browser

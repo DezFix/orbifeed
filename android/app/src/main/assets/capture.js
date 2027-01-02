@@ -8,7 +8,7 @@
   const send = (url, status, body) => {
     const useful = !!body && MARKERS.some((m) => body.includes(m)), stop = useful ? "" : stopOf(body);
     // Без постов сообщаем только сам факт ответа: пустая лента и ошибка — тоже результат
-    if (useful || (url !== "embedded" && (EXACT || stop || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, stop, page: location.href, body: useful ? body : "" }));
+    if (useful || (url !== "embedded" && (EXACT || stop || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, stop, page: location.href }) + "\n" + (useful ? body : ""));
   };
   const realFetch = window.fetch;
   window.fetch = async function (...args) {

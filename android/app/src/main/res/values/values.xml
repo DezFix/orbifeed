@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Orbifeed</string>
+    <string name="open_here">Открыть в Orbifeed</string>
     <color name="icon_back">#17191E</color>
     <color name="night">#1A2731</color>
     <color name="ink">#17242F</color>

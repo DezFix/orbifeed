@@ -26,6 +26,7 @@ CONFIG = {
     "marker": ["thread_items", "direct_reply", "follower_count", "sender_users"],
     "prepare_js": "",
     # Имя вошедшего человека: ссылка на свой профиль в меню страницы. Это значок без фотографии и вне постов
+    "me_cookie": "", "me_url": "",
     "me_js": """function() {
       const links = [...document.querySelectorAll('a[href^="/@"]')].filter((a) => !a.closest('[data-pressable-container]') && a.querySelector('svg') && !a.querySelector('img') && /^\\/@[\\w.]+\\/?$/.test(a.getAttribute('href')));
       const own = links.find((a) => ['profile', 'профиль', 'профіль'].includes((a.querySelector('svg').getAttribute('aria-label') || '').toLowerCase())) || (links.length === 1 ? links[0] : null);

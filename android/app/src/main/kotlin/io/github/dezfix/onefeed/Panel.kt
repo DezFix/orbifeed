@@ -174,7 +174,9 @@ class Panel(private val activity: Activity, private val net: Net?, private val b
         val url = web.url?.takeIf { it.startsWith("http") } ?: return
         val items = listOf<Pair<String, () -> Unit>>(
             "Открыть в другом браузере" to {
-                start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                // Себя из списка убираем: ссылки сетей приложение открывает само, и вышел бы круг
+                start(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE), null)
+                    .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(activity.componentName)))
             },
             "Поделиться ссылкой" to { start(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null)) },
             "Скопировать ссылку" to {

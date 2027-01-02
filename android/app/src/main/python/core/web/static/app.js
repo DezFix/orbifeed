@@ -154,7 +154,7 @@ const screens = {
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
   }).join("") + "</div>" + (key === "feed" ? mutedHtml() : "") + (key === "updates" ? `<div class="card">` + updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") + "</div>" : "") +
-    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? `<div class="card">${rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to")}</div>` : "") + "</div>" }),
+    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? `<div class="card">${rowHtml('data-do="linkSettings"', "Ссылки из других приложений", Native.linksOn() ? "Посты X, Threads и Bluesky открываются здесь" : "Сейчас открываются не здесь. Нажмите, чтобы включить", "chain")}</div><div class="card">${rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to")}</div>` : "") + "</div>" }),
   post: (id) => {
     const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
@@ -178,7 +178,7 @@ function whereNow() {
 
 // Новые посты встают сверху, а экран остаётся на том же посте, даже если вы в самом начале ленты.
 // Рисуем не всю ленту, а начало до места чтения и немного дальше. Остальное добавляется при листании.
-const STEP = 40;
+const STEP = 20;
 function patchList(full, at = whereNow()) {
   const box = $("#list"), screen = $("#screen"), feed = state.feed, fresh = state.fresh[feed];
   const order = new Map(full.map((p, i) => [p.id, i]));
@@ -197,14 +197,17 @@ function patchList(full, at = whereNow()) {
   let place = box.firstElementChild;
   list.forEach((p, i) => {
     const why = !prefs.why ? "" : feed === "me" ? p.why || NETS[p.net].why || `Из рекомендаций ${NETS[p.net].name}` : p.why || "";
-    const { now, ...rest } = p;
-    const sig = JSON.stringify([rest, why, prefs.counts]);
+    const { now, likes, reposts, replies, liked, reposted, saved, ...rest } = p;
+    const sig = JSON.stringify([rest, why]), acts = [likes, reposts, replies, liked, reposted, saved, prefs.counts].join();
     let el = old.get(p.id);
     if (!el || el.sig !== sig) {
       const made = document.createRange().createContextualFragment(postHtml(p, why)).firstElementChild;
-      made.sig = sig;
+      Object.assign(made, { sig, acts });
       if (el) { if (place === el) place = made; el.replaceWith(made); }
       el = made;
+    } else if (el.acts !== acts) { // изменились только счётчики: снимки и текст не трогаем
+      el.acts = acts;
+      el.querySelector(":scope > .body > .acts").outerHTML = actsHtml(p);
     }
     if (i < stop && at.known && !at.known.has(p.id)) fresh.add(p.id);
     old.delete(p.id);
@@ -344,12 +347,17 @@ async function loadFeed(feed) {
     n = Math.min(1500, n * 3);
   }
   await moving;
+  if (onFeed() && state.feed === feed) await calm();
   if (!list.length && !state.lists[feed].length) state.first[feed] = true;
   if (feed === "me") list = steady(state.lists.me, list);
   remember(list);
   state.lists[feed] = list;
   state.whole[feed] = list.length < n; // в хранилище больше ничего нет
   if (onFeed() && state.feed === feed) render();
+}
+// Пока лента летит под пальцем, её не перестраиваем: прокрутка оборвалась бы. Ждём остановки, но не дольше трёх секунд
+async function calm() {
+  for (let i = 0; i < 20 && Date.now() - scrolledAt < 250; i++) await new Promise((r) => setTimeout(r, 150));
 }
 // «Для меня» пересчитывается после каждого лайка. Уже показанные посты оставляем в том же порядке, иначе лента прыгает под рукой
 function steady(old, list) {
@@ -392,7 +400,9 @@ function loadAny(what, failed) {
 // Сообщения от оболочки
 const pauseTimers = {};
 const events = {
-  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = ""; return soon(feed, () => loadFeed(feed)); },
+  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = "";
+    if (feed === "subs" && isShort() && state.lists.subs.length) return; // новое появится после отбора, до него рисовать нечего
+    return soon(feed, () => loadFeed(feed)); },
   status: async ({ net, feed, state: s }) => {
     await loading.get(feed);
     state.busy[net] = false;
@@ -442,7 +452,7 @@ const events = {
     maybeMore();
   },
   thread: ({ post }) => soon(post, () => loadAny(post, false)),
-  threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); return loadAny(post, !ok).then(() => maybeMore()); },
+  threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); if (!ok && state.tab === "mine" && !current() && isMe(baseOf(post))) mineFailed(post).then(render); return loadAny(post, !ok).then(() => maybeMore()); },
   logins: (on) => {
     const added = NET_IDS.some((n) => on[n] && !state.on[n]);
     state.on = { ...state.on, ...on }; // оболочка знает только о своих сетях
@@ -451,6 +461,14 @@ const events = {
     if (added) refresh(true);
   },
   me: ({ net, user }) => setMe(net, user),
+  found: foundMe,
+  // Ссылка из другого приложения
+  link: ({ url }) => {
+    if (!url) return toast("В этом тексте нет ссылки");
+    if (view.open) closeViewer();
+    if (!$("#sheet").hidden) closeSheet();
+    actions.link({ url });
+  },
   acted: (r) => {
     if (r.kind === "send") return sent(r);
     if (r.ok) return;
@@ -503,6 +521,16 @@ function offerUpdate() {
   if (Object.values(state.busy).some(Boolean) && Date.now() - offerUpdate.since < 15e3) { offerUpdate.timer = setTimeout(offerUpdate, 700); return; }
   state.offered = version;
   showUpdate();
+}
+
+// Один раз предлагаем открывать ссылки сетей здесь: Android разрешает это только самому человеку
+function offerLinks() {
+  if (prefs.linksAsked || !prefs.welcomed || Native.linksOn()) return;
+  if (!$("#sheet").hidden || !$("#welcome").hidden || view.open || !onFeed() || Object.values(state.busy).some(Boolean)) return void setTimeout(offerLinks, 5000);
+  setPref("linksAsked", true);
+  openSheet(`${sheetHead("Открывать ссылки здесь?")}<p>Посты из X, Threads и Bluesky, которые вам присылают, могут открываться сразу в Orbifeed.</p>
+    <p>На следующем экране включите открытие ссылок и отметьте нужные адреса. Если установлено приложение самой сети, в его настройках открытие ссылок нужно выключить.</p>
+    <button class="primary wide" data-do="linkSettings">Открыть настройки</button><button class="secondary wide" data-do="close">Не сейчас</button>`, true);
 }
 
 // ---------- Выезжающее окно ----------
@@ -637,6 +665,7 @@ const actions = {
   original: (d) => closeSheet() || Nets.page(state.posts.get(d.id).net, state.posts.get(d.id).url),
   link: (d) => {
     const own = inApp(d.url);
+    if (own && !state.on[own.net]) return Native.open(d.url); // без входа сеть покажет только свою страницу
     if (own?.post) return actions.open({ id: own.post, url: d.url });
     if (own?.person) return actions.person({ id: own.person });
     Native.open(d.url);
@@ -647,6 +676,7 @@ const actions = {
     Native.installUpdate();
   },
   updateLater: () => { setPref("updateLater", { version: state.update.version, at: Date.now() }); closeSheet(); },
+  linkSettings: () => { closeSheet(); Native.linkSettings(); },
   checkUpdate: () => Native.checkUpdate(),
   copy: () => { Native.copy(reportText()); toast("Скопировано"); },
   page: (d) => Native.page(d.net, d.page),
@@ -753,7 +783,7 @@ $("#screen").addEventListener("scroll", () => {
 
 // Вернулись в приложение: если прошло больше десяти минут, лента обновится сама
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { if (onFeed()) refresh(); return; }
+  if (!document.hidden) { if (onFeed()) refresh(); else if (current()?.arg === "browser") render(); return; }
   clearTimeout(placeTimer); // свернули сразу после листания: место ещё не прочитано
   if (onFeed() && state.placed[state.feed]) readPlace();
   lookEnd();
@@ -815,3 +845,4 @@ Native.setPrefs(JSON.stringify(prefs));
 render();
 if (prefs.welcomed) loadFeed(state.feed).then(() => refresh()); else showWelcome(0);
 Native.ready();
+setTimeout(offerLinks, 5000);

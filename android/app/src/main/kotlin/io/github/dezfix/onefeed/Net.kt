@@ -16,6 +16,13 @@ class Net(private val c: JSONObject) {
     val prepareJs: String = c.getString("prepare_js")
     /** Функция, которая находит на странице имя вошедшего человека. */
     val meJs: String = c.getString("me_js")
+    /** Адрес, который сам переходит на профиль вошедшего человека. null — сеть такого не умеет. */
+    fun meUrl(): String? {
+        val pattern = c.getString("me_cookie").ifEmpty { return null }
+        val id = Regex(pattern).find(CookieManager.getInstance().getCookie(origins.first()).orEmpty())?.groupValues?.get(1) ?: return null
+        return c.getString("me_url").replace("{id}", id)
+    }
+    val personLink: String = c.getString("person_link")
     fun actJs(kind: String): String = c.getJSONObject("acts").getString(kind)
     val capture: String = c.getString("capture")
     /** Адрес ответа однозначно говорит, какая это лента. */

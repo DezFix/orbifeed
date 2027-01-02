@@ -49,20 +49,10 @@ CONFIG = {
       return 'wait';
     }""",
     "media_hosts": [],
-    # Имя вошедшего человека. Несколько способов, потому что сайтов у X два
-    "me_js": """function() {
-      const name = (path) => ((path || '').match(/^\\/(\\w{1,15})\\/?$/) || [])[1];
-      const link = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
-      if (link && name(link.getAttribute('href'))) return name(link.getAttribute('href'));
-      // Пока имя не загрузилось, X пишет на его месте unknown. Это чужой заблокированный аккаунт
-      const face = [...document.querySelectorAll('[data-testid="DashButton_ProfileIcon_Link"] [data-testid^="UserAvatar-Container-"], [data-testid="SideNav_AccountSwitcher_Button"] [data-testid^="UserAvatar-Container-"]')]
-        .map((e) => e.getAttribute('data-testid').slice('UserAvatar-Container-'.length)).find((n) => /^\\w{1,15}$/.test(n) && n !== 'unknown');
-      if (face) return face;
-      const s = window.__INITIAL_STATE__, id = s?.session?.user_id, known = id && s.entities?.users?.entities?.[id]?.screen_name;
-      if (known) return known;
-      const nav = [...document.querySelectorAll('nav a[href^="/"]')].find((a) => ['profile', 'профиль', 'профіль'].includes((a.getAttribute('aria-label') || a.textContent).trim().toLowerCase()));
-      return (nav && name(nav.getAttribute('href'))) || '';
-    }""",
+    # Имя вошедшего человека: в куках лежит номер аккаунта, а страница с номером сама переходит на его профиль
+    "me_js": "",
+    "me_cookie": r'twid="?u(?:=|%3D)(\d+)',
+    "me_url": "https://x.com/i/user/{id}",
     "own_notices": True,
     # Нажатия на настоящей странице сети. done — получилось, wait — страница ещё не готова.
     # window.__clicked запоминает нажатие, чтобы ничего не нажать и не отправить дважды.

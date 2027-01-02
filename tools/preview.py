@@ -28,6 +28,8 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'dark') return matchMedia('(prefers-color-scheme: dark)').matches;
   if (name === 'more') a[1].split(',').forEach((net) => later('moreDone', { what: a[0], net }));
   if (name === 'language') return '';
+  if (name === 'linksOn') return !window.linksOff;
+  if (name === 'findMe') setTimeout(() => onNative('found', { net: a[0], user: window.noName ? '' : 'marina_demo' }), 400);
   if (name === 'visit') later('threadDone', { post: a[0], ok: !a[0].includes('404') });
   if (name === 'act') later('acted', { kind: a[0], id: a[1], on: a[2], ok: !window.shimFail, clicked: false });
   if (name === 'send') later('acted', { kind: 'send', id: a[0], on: true, ok: !window.shimFail, clicked: true });

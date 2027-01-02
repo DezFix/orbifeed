@@ -55,6 +55,8 @@ class Store:
         self.cleaned = {}  # лента -> когда убирали старое
         self.rounds = {}  # лента -> последнее обновление, даже если нового оно не принесло
 
+        # Сколько лайков обычно у автора: без индекса подсчёт читает все посты и на телефоне задерживает ленту
+        self.db.execute("CREATE INDEX IF NOT EXISTS posts_author ON posts(net, lower(json_extract(data, '$.user')), json_extract(data, '$.likes'))")
         if "pick" not in {c[1] for c in self.db.execute("PRAGMA table_info(feeds)")}:
             # pick — когда пост попал в «Главное» (0 — не попал, пусто — ещё не решали), why — почему
             self.db.executescript("ALTER TABLE feeds ADD COLUMN pick REAL; ALTER TABLE feeds ADD COLUMN why TEXT DEFAULT '';")

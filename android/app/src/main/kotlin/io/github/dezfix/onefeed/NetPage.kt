@@ -57,7 +57,12 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         if (supported()) {
             WebViewCompat.addWebMessageListener(web, "feedBridge", net.origins) { _, message, _, isMainFrame, _ ->
                 val data = message.data
-                if (isMainFrame && data != null) JSONObject(data).let { onCaught(this, Caught(it.getString("url"), it.getString("page"), it.getInt("status"), it.getString("body"), it.optString("stop"))) }
+                if (isMainFrame && data != null) {
+                    // Сам ответ идёт после первой строки как есть: разбор мегабайтов в главном потоке дёргал бы прокрутку
+                    val end = data.indexOf('\n')
+                    val head = JSONObject(data.substring(0, end))
+                    onCaught(this, Caught(head.getString("url"), head.getString("page"), head.getInt("status"), data.substring(end + 1), head.optString("stop")))
+                }
             }
             val script = captureJs.replace("__CAPTURE__", JSONObject.quote(net.capture)).replace("__MARKER__", net.marker.toString())
                 .replace("__EXACT__", net.exact.toString()).replace("__STOPS__", net.stops.toString())
