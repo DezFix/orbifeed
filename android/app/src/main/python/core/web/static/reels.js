@@ -11,7 +11,8 @@ const reelPost = (el) => state.posts.get(el?.dataset.reel);
 function reelActs(p) {
   const b = (name, ic, label, n, on) => `<button data-do="${name}" data-id="${esc(p.id)}" ${name === "share" ? `data-url="${esc(p.url)}"` : ""} class="${name}" aria-label="${label}${n ? ` ${n}` : ""}" ${on === undefined ? "" : `aria-pressed="${!!on}"`}>${icon(ic)}${n ? `<span>${n}</span>` : ""}</button>`;
   return b("like", "like", "Нравится", prefs.counts && p.likes ? tiny(p.likes) : "", p.liked) + b("open", "reply", "Комментарии", p.replies ? tiny(p.replies) : "") +
-    b("share", "out", "Поделиться", "") + b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved) + b("more", "more", "Ещё", "");
+    b("share", "out", "Поделиться", "") + b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved) +
+    b("reelDownload", "down", "Скачать видео", "") + b("more", "more", "Ещё", "");
 }
 function reelHtml(p) {
   const m = p.media[0], tall = m.w && m.h && m.h / m.w > 1.5;
@@ -21,7 +22,7 @@ function reelHtml(p) {
     <div class="racts" data-racts="${esc(p.id)}">${reelActs(p)}</div>
     <div class="rinfo"><button class="rwho" data-do="person" data-id="${esc(personId(p))}">${avatarHtml(p)}<strong>${esc(p.name)}</strong></button>
       ${p.text ? `<div class="rtext" data-do="reelText">${textBlock(p.id, p.net, p.text, p.lang)}</div>` : ""}${p.music ? `<small class="rmusic">${esc(p.music)}</small>` : ""}</div>
-    <div class="rbar"><i></i></div></section>`;
+    <div class="rbar"><span class="rtime" aria-hidden="true"></span><i></i><input type="range" min="0" max="1000" value="0" aria-label="Место в ролике"></div></section>`;
 }
 function reelsNote() {
   const nets = NET_IDS.filter((n) => NETS[n].feeds.includes("reels")), net = nets[0], name = esc(NETS[net].name);
@@ -92,15 +93,36 @@ function reelLoad(el) {
   v.ready = true;
   const play = el.querySelector(".play");
   v.addEventListener("playing", () => { el.classList.add("on"); play.hidden = true; if (reels.live === el && !Native.saver()) reelLoad(el.nextElementSibling); });
-  v.addEventListener("pause", () => { if (reels.live === el && v.hasAttribute("src")) play.hidden = false; });
+  v.addEventListener("pause", () => { if (reels.live === el && !el.seeking && v.hasAttribute("src")) play.hidden = false; });
   v.addEventListener("timeupdate", () => {
     const part = v.duration ? v.currentTime / v.duration : 0;
-    el.querySelector(".rbar i").style.transform = `scaleX(${part})`;
+    if (!el.seeking) reelBar(el, part);
     if (part > 0.6 && !el.watched) { el.watched = true; signal("media", p.id); }
   });
   v.addEventListener("error", () => { if (v.hasAttribute("src") && reels.live === el) toast("Ролик не загрузился. Листайте дальше или обновите рилсы."); });
   return v;
 }
+function reelBar(el, part) {
+  el.querySelector(".rbar i").style.transform = `scaleX(${part})`;
+  el.querySelector(".rbar input").value = part * 1000;
+}
+// Полоску ведут пальцем: показываем время, ролик догоняет. Отпустили — играет дальше, если играл
+$("#screen").addEventListener("input", (e) => {
+  const el = e.target.closest(".rbar") && e.target.closest(".reel"), v = el?.querySelector("video");
+  if (!v?.duration) return;
+  const part = e.target.value / 1000;
+  if (!el.seeking) { el.seeking = true; el.goOn = !v.paused; el.classList.add("seeking"); v.pause(); }
+  v.currentTime = Math.min(part * v.duration, v.duration - 0.1);
+  reelBar(el, part);
+  el.querySelector(".rtime").textContent = `${clock(part * v.duration)} / ${clock(v.duration)}`;
+});
+$("#screen").addEventListener("change", (e) => {
+  const el = e.target.closest(".rbar") && e.target.closest(".reel");
+  if (!el?.seeking) return;
+  el.seeking = false;
+  el.classList.remove("seeking");
+  if (el.goOn && reels.live === el) reelPlay();
+});
 function reelShow(el) {
   if (reels.live === el || !onReels()) return;
   reels.live = el;
@@ -210,6 +232,7 @@ const reelsActions = {
     openReels();
   },
   reelsSound: () => { reels.sound = !reels.sound; drawSound(); const v = reels.live?.querySelector("video"); if (v) v.muted = !reels.sound; },
+  reelDownload: (d) => { const p = state.posts.get(d.id); Native.save(p.media[0].url, `instagram_${p.user}_${p.key}.mp4`); },
   reelText: (d, from, el) => el.classList.toggle("open"),
   // Одно касание — пауза, два — лайк
   reelTap: () => {
