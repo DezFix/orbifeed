@@ -530,7 +530,7 @@ function offerLinks() {
   setPref("linksAsked", true);
   openSheet(`${sheetHead("Открывать ссылки здесь?")}<p>Посты из X, Threads и Bluesky, которые вам присылают, могут открываться сразу в Orbifeed.</p>
     <p>На следующем экране включите открытие ссылок и отметьте нужные адреса. Если установлено приложение самой сети, в его настройках открытие ссылок нужно выключить.</p>
-    <button class="primary wide" data-do="linkSettings">Открыть настройки</button><button class="secondary wide" data-do="close">Не сейчас</button>`, true);
+    <button class="primary wide" data-do="linkSettings">Открыть настройки</button><button class="secondary wide" data-do="close">Не сейчас</button>`);
 }
 
 // ---------- Выезжающее окно ----------
