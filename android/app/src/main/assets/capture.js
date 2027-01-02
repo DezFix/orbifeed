@@ -4,9 +4,14 @@
   window.__feed = true;
   const WANT = new RegExp(__CAPTURE__), MARKERS = __MARKER__, EXACT = __EXACT__, STOPS = __STOPS__;
   // Сеть отказала самому аккаунту: в ответе есть errors с известным кодом
-  const stopOf = (body) => !!body && body.includes('"errors"') && [...body.matchAll(/"code":\s*(\d+)/g)].map((m) => STOPS[m[1]]).find(Boolean) || "";
+  // или само название отказа, если запрос не удался
+  const stopOf = (status, body) => {
+    const word = status >= 400 && body && Object.keys(STOPS).find((k) => isNaN(k) && body.includes(`"${k}"`));
+    return word ? STOPS[word] : codeOf(body);
+  };
+  const codeOf = (body) => !!body && body.includes('"errors"') && [...body.matchAll(/"code":\s*(\d+)/g)].map((m) => STOPS[m[1]]).find(Boolean) || "";
   const send = (url, status, body) => {
-    const useful = !!body && MARKERS.some((m) => body.includes(m)), stop = useful ? "" : stopOf(body);
+    const useful = !!body && MARKERS.some((m) => body.includes(m)), stop = useful ? "" : stopOf(status, body);
     // Без постов сообщаем только сам факт ответа: пустая лента и ошибка — тоже результат
     if (useful || (url !== "embedded" && (EXACT || stop || status >= 400))) feedBridge.postMessage(JSON.stringify({ url, status, stop, page: location.href }) + "\n" + (useful ? body : ""));
   };

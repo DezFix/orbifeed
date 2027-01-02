@@ -372,6 +372,20 @@ class Store:
             count = self.db.execute(f"SELECT COUNT(*) {sql}", since).fetchone()[0]
         return {"count": count}
 
+    # ---------- Рилсы ----------
+    def reels(self, recommended, limit=60):
+        """Ролики для вкладки рилсов: рекомендации, которых человек ещё не видел, или ролики из подписок. Адреса видео живут недолго, поэтому старые не показываем."""
+        fresh = time.time() - 2 * 86400
+        if recommended:
+            posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'reels' AND f.pick IS NULL AND p.seen > ? ORDER BY f.round DESC, f.pos LIMIT 300", (fresh,))
+        else:
+            posts = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND p.net = 'i' AND p.seen > ? ORDER BY p.ts DESC LIMIT 600", (fresh,))
+        return [p for p in posts if len(p["media"]) == 1 and p["media"][0]["type"] == "video"][:limit]
+
+    def reels_seen(self, ids):
+        with self.lock, self.db:
+            self.db.executemany("UPDATE feeds SET pick = ? WHERE feed = 'reels' AND id = ?", [(time.time(), i) for i in ids])
+
     def set_saved(self, post_id, on):
         post = self.post(post_id)
         with self.lock, self.db:

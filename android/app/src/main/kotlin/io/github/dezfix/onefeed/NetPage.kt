@@ -48,6 +48,10 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !net.owns(request.url.toString())
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (HEAVY.any { request.url.path.orEmpty().endsWith(it) }) WebResourceResponse("text/plain", "utf-8", 404, "Skipped", emptyMap(), "".byteInputStream()) else null
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                val why = net.wall(url)
+                if (why.isNotEmpty()) onCaught(this@NetPage, Caught(url, url, 0, "", why))
+            }
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 destroy()
                 onDied(this@NetPage)

@@ -47,3 +47,19 @@ def reply_views(*chains, parent="1"):
     views = [{"node": {"__typename": "XDTTextAppThreadView", "post_ids": [], "posts": {"edges": [{"node": t["thread_items"][0]["post"]} for t in chain], "page_info": {"has_next_page": True}}}}
              for chain in chains]
     return {"media": {"id": parent, "text_post_app_info": {"direct_replies": {"edges": views, "page_info": {"has_next_page": True}}}}}
+
+
+def insta(key, text="Привет", user="olga.demo", following=True, **extra):
+    """Пост Instagram: лежит в ленте как node.media."""
+    return {"pk": key, "id": f"{key}_77", "code": f"C{key}", "taken_at": 1798624800, "caption": {"text": text}, "like_count": 7, "comment_count": 4, "has_liked": False,
+            "media_type": 1, "product_type": "feed", "original_width": 1080, "original_height": 1350, "image_versions2": {"candidates": [{"url": "https://scontent.cdninstagram.com/a.jpg", "width": 1080, "height": 1350}]},
+            "user": {"pk": "77", "username": user, "full_name": "Ольга", "profile_pic_url": "https://scontent.cdninstagram.com/o.jpg", "friendship_status": {"following": following}}, **extra}
+
+
+def insta_body(*medias, others=()):
+    edges = [{"node": {"media": m, "ad": None, "explore_story": None}} for m in medias] + [{"node": {"media": None, "ad": None, "explore_story": None, **o}} for o in others]
+    return json.dumps({"data": {"xdt_api__v1__feed__timeline__connection": {"edges": edges, "page_info": {"has_next_page": True}}}})
+
+
+def insta_comments(*items, at=1798900000):
+    return json.dumps({"comments": [{"pk": k, "text": t, "user": {"pk": "5", "username": u, "full_name": "", "profile_pic_url": ""}, "created_at": at, "comment_like_count": n, "child_comment_count": 0} for k, t, u, n in items]})

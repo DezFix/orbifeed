@@ -9,7 +9,7 @@ def test_every_network_has_full_config():
     keys = set(x.CONFIG)
     for module in NETS.values():
         assert set(module.CONFIG) == keys
-        assert set(module.CONFIG["feeds"]) == {"subs", "me"}
+        assert set(module.CONFIG["feeds"]) - {"reels"} == {"subs", "me"}  # рилсы есть не у всех
 
 
 def test_x_basic_post():

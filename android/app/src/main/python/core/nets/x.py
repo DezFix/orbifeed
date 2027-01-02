@@ -17,9 +17,11 @@ CONFIG = {
     "sites": ["https://x.com", "https://twitter.com"],
     "origins": ["https://x.com"],
     "feeds": {"subs": "https://x.com/home", "me": "https://x.com/home"},
+    "can": ["like", "repost", "follow", "send", "reply", "search", "notices"],
     "notices": "https://x.com/notifications",
     "publish": "https://x.com/intent/post?text={text}",
     "reply": "https://x.com/intent/post?in_reply_to={key}&text={text}",
+    "thread": "", "walls": {},  # комментарии на странице поста, отказ виден по ответам
     "profile": "https://x.com/{user}",
     # Вкладки на странице человека: конец адреса настоящей страницы. flag — показывать, только если это есть у человека
     "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/with_replies", "flag": ""},

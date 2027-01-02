@@ -9,9 +9,9 @@ ROOT = pathlib.Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "android/app/src/main/python"), str(ROOT / "tests")]
 from core import media, server  # noqa: E402
 from core.nets import bluesky, mastodon  # noqa: E402
-from samples import new_tweet, new_x_body, reply_views, t_body, thread, tweet, x_body  # noqa: E402
+from samples import insta, insta_body, insta_comments, new_tweet, new_x_body, reply_views, t_body, thread, tweet, x_body  # noqa: E402
 
-SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: false, t: false};
+SHIM = """<script nonce="{{ nonce }}">window.calls = []; window.shimOn = {x: false, t: false, i: false};
 window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, ...a]);
   const later = (n, d) => setTimeout(() => onNative(n, d), 200);
   if (name === 'logins') return JSON.stringify(shimOn);
@@ -19,7 +19,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'checkUpdate') later('update', { state: 'ready', version: '0.1.8', percent: 0, notes: ['Профили догружают старые посты', 'Окно с описанием новой версии'] });
   if (name === 'installUpdate') later('update', { state: 'loading', version: '0.1.8', percent: 40 });
   if (name === 'report') return 'Версия 0\\n12:00:00 X: попытка 1';
-  if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); setTimeout(() => onNative('me', { net: a[0], user: { x: 'marina_demo', t: 'marina.demo' }[a[0]] }), 400); }
+  if (name === 'login') { shimOn = { ...shimOn, [a[0]]: true }; later('logins', shimOn); setTimeout(() => onNative('me', { net: a[0], user: { x: 'marina_demo', t: 'marina.demo', i: 'marina.demo' }[a[0]] }), 400); }
   if (name === 'logout') { shimOn = { ...shimOn, [a[0]]: false }; later('logins', shimOn); }
   if (name === 'refresh' && a[0] === 'me') return void fetch('/fake/' + (window.fakeRound = (window.fakeRound || 2) + 1)).then(() => a[1].split(',').forEach((net) => { onNative('feed', { net, feed: 'me' }); onNative('status', { net, feed: 'me', state: 'done' }); }));
   if (name === 'refresh') a[1].split(',').forEach((net) => { later('feed', { net, feed: a[0] }); later('status', { net, feed: a[0], state: 'done' }); });
@@ -136,6 +136,12 @@ if __name__ == "__main__":
     server.NETS["t"].CONFIG["media_hosts"] = list(media.HOSTS)
     server.ingest("t", "", "/following", "", "", t_body(thread("303", "Видео из Threads", taken_at=int(time.time()), video_versions=[{"url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"}],
                                                                image_versions2={"candidates": [{"url": shots[1]}]}, original_width=960, original_height=640)))
+    flower = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"
+    clip_i = lambda key, text, h=1920, **more: insta(key, text, taken_at=int(time.time()) - int(key) % 100 * 60, product_type="clips", video_versions=[{"url": flower}], image_versions2={"candidates": [{"url": shots[1], "width": 960}]}, original_width=1080, original_height=h, **more)
+    still = {"image_versions2": {"candidates": [{"url": shots[0], "width": 960}]}, "original_width": 960, "original_height": 640}
+    server.ingest("i", "", "https://www.instagram.com/?variant=following", "subs", "", insta_body(insta("801", "Снимок из Instagram #море", taken_at=int(time.time()) - 30, carousel_media=[still, still]), *[clip_i(str(810 + i), f"Ролик {i} из подписок. " + "Длинная подпись про прогулку у моря. " * 4, 1920 if i % 2 else 700) for i in range(3)]))
+    server.ingest("i", "", "https://www.instagram.com/reels/", "reels", "", insta_body(*[clip_i(str(820 + i), f"Рекомендованный ролик {i}") for i in range(6)]))
+    server.ingest("i", "", "", "", "i:810", insta_comments(("1", "Какая красота!", "boris", 3), ("2", "Где это снято?", "anna", 0), at=int(time.time())))
     for i, words in enumerate(["Heute war das Wetter schön und wir sind lange am Fluss spazieren gegangen.", "Hoy hemos visto el mar por primera vez en muchos años.", "The museum opens again next week after a long renovation."]):
         server.ingest("x", "HomeTimeline", "", "me", "", x_body(tweet(str(500 + i), words, user=f"guest{i}", legacy={"lang": ["de", "es", "en"][i]})), 2)
     # Шумные и тихие авторы: видно, как «Главное» выбирает из сотни постов

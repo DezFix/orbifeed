@@ -58,7 +58,7 @@ function actsHtml(p) {
   if (!can(p.net, "like")) return `<div class="acts few" data-acts="${esc(p.id)}">${b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved)}${b("more", "more", "Ещё", "")}</div>`;
   return `<div class="acts" data-acts="${esc(p.id)}">${b("open", "reply", "Комментарии", tiny(p.replies))}
     ${b("like", "like", "Нравится", prefs.counts ? tiny(p.likes) : "", p.liked)}
-    ${b("repost", "repost", "Репост", prefs.counts ? tiny(p.reposts) : "", p.reposted)}
+    ${can(p.net, "repost") ? b("repost", "repost", "Репост", prefs.counts ? tiny(p.reposts) : "", p.reposted) : ""}
     ${b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved)}
     ${b("more", "more", "Ещё", "")}</div>`;
 }

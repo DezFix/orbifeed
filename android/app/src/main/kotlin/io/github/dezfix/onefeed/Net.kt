@@ -40,7 +40,17 @@ class Net(private val c: JSONObject) {
     fun feedUrl(feed: String): String = c.getJSONObject("feeds").getString(feed)
     fun publishUrl(text: String): String = c.getString("publish").replace("{text}", Uri.encode(text))
     fun replyUrl(key: String, postUrl: String, text: String): String =
-        c.getString("reply").ifEmpty { postUrl }.replace("{key}", key).replace("{text}", Uri.encode(text))
+        c.getString("reply").ifEmpty { postUrl }.replace("{url}", postUrl).replace("{key}", key).replace("{text}", Uri.encode(text))
+    /** Где у сети комментарии к посту. */
+    fun threadUrl(postUrl: String): String = c.getString("thread").ifEmpty { postUrl }.replace("{url}", postUrl)
+    /** Комментарии лежат не на странице самого поста. */
+    val apart: Boolean = c.getString("thread").isNotEmpty()
+    /** Сеть увела страницу на проверку или на сообщение о блокировке. Пусто — обычная страница. */
+    fun wall(url: String): String {
+        val walls = c.getJSONObject("walls")
+        val path = Uri.parse(url).path.orEmpty()
+        return walls.keys().asSequence().firstOrNull { path.startsWith(it) }?.let { walls.getString(it) }.orEmpty()
+    }
     /** who: «имя» или «имя/вкладка». */
     fun profileUrl(who: String): String {
         val tabs = c.getJSONArray("tabs")
@@ -57,9 +67,13 @@ class Net(private val c: JSONObject) {
 
     fun loggedIn(): Boolean = cookieNames(origins.first()).contains(c.getString("login_cookie"))
 
-    fun logout() {
+    /** Это главный сайт сети, а не тот, через который она только пускает (Threads входит через Instagram). */
+    fun lives(url: String) = Uri.parse(url).host.orEmpty().removePrefix("www.") == Uri.parse(sites.first()).host!!.removePrefix("www.")
+
+    /** others — сети, где вход остаётся: их куки не трогаем. */
+    fun logout(others: List<Net>) {
         val jar = CookieManager.getInstance()
-        for (site in sites) {
+        for (site in sites.filter { s -> others.none { it.lives(s) } }) {
             val host = Uri.parse(site).host!!
             val domain = host.removePrefix("www.")
             for (name in cookieNames(site)) {

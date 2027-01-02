@@ -27,13 +27,13 @@ mimetypes.add_type("image/webp", ".webp")
 store = None
 langs = None
 opens = None
-# Чего нет в описании сети со скрытой страницей: она умеет всё
-WHOLE = {"feeds": ["subs", "me"], "can": ["like", "repost", "follow", "send", "reply", "search", "notices"], "login": "", "why": ""}
+# Чего нет в описании сети со скрытой страницей
+WHOLE = {"feeds": [], "can": [], "login": "", "why": ""}
 
 
 def public_nets():
     keys = ("name", "limit", "color", "dark", "sites", "post_link", "person_link", "profile", "tabs", "short_codes", "own_notices", "media_hosts", "names")
-    pages = {n: {**{k: m.CONFIG[k] for k in keys}, **WHOLE, "open": False, "finds_me": bool(m.CONFIG["me_url"])} for n, m in NETS.items()}
+    pages = {n: {**{k: m.CONFIG[k] for k in keys}, **WHOLE, "feeds": list(m.CONFIG["feeds"]), "can": m.CONFIG["can"], "open": False, "finds_me": bool(m.CONFIG["me_url"])} for n, m in NETS.items()}
     return {**pages, **{n: {**{k: m.CONFIG[k] for k in (*keys, *WHOLE)}, "open": True, "finds_me": False} for n, m in OPEN.items()}}
 
 
@@ -78,6 +78,15 @@ def create_app(key):
         if name == "subs" and "part" in request.args:
             return jsonify(store.main(n) if request.args["part"] == "main" else store.rest(n))
         return jsonify(store.feed(name, store.prefs().get("ranker", "local"), n))
+
+    @app.get("/api/reels/<kind>")
+    def reels(kind):
+        return jsonify(store.reels(kind == "me"))
+
+    @app.post("/api/reels/seen")
+    def reels_seen():
+        store.reels_seen(request.json["ids"])
+        return jsonify(ok=True)
 
     @app.route("/api/rest", methods=["GET", "POST"])
     def rest():
@@ -197,6 +206,8 @@ def ingest(net, url, page, feed, post, body, round=0):
         name = module.feed_of(url, page, feed)
         if not name:
             return 0
+        if name == "subs":
+            posts = [p for p in posts if not p.get("rec")]  # «вам может понравиться» среди подписок не нужно
         store.add_feed(name, posts, round)
     return len(posts)
 

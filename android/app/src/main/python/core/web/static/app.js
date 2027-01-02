@@ -13,7 +13,7 @@ function toast(text) {
 }
 
 // ---------- Движение ----------
-const TABS = [["feed", "home", "Лента"], ["notices", "bell", "Уведомления"], ["mine", "person", "Мой профиль"], ["saved", "save", "Сохранённое"], ["settings", "gear", "Настройки"]];
+const TABS = [["feed", "home", "Лента"], ["reels", "reel", "Рилсы"], ["notices", "bell", "Уведомления"], ["mine", "person", "Мой профиль"], ["saved", "save", "Сохранённое"], ["settings", "gear", "Настройки"]];
 const motion = () => prefs.motion && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 // stay — остаться в последнем кадре: иначе спрятанное мелькнёт ещё раз, прежде чем исчезнуть
 const anim = (el, frames, duration, stay = false) => (el && motion() ? el.animate(frames, { duration, easing: "cubic-bezier(.2, .8, .3, 1)", fill: stay ? "forwards" : "none" }) : null);
@@ -105,6 +105,7 @@ const mutedHtml = () => !prefs.mutedUsers.length ? "" : `<h2 class="sub">Скр�
   `<div class="setting"><div><strong>${esc(nick(id.split(":")[0], userOf(id)))}</strong><small>${esc(NETS[id.split(":")[0]]?.name || "")}</small></div><button class="secondary" data-do="mute" data-id="${esc(id)}">Вернуть</button></div>`).join("")}</div>`;
 
 const screens = {
+  reels: reelsScreen,
   feed: () => {
     const all = visible(state.lists[state.feed]), list = state.feed === "me" ? portion(all) : all;
     const busy = Object.values(state.busy).some(Boolean);
@@ -154,14 +155,14 @@ const screens = {
       `<button data-do="choose" data-key="${k}" data-value="${v}" aria-pressed="${prefs[k] === v}">${t}</button>`).join("")}</div></div>`;
     return `<label class="setting"><span><strong>${label}</strong>${small}</span><input type="checkbox" role="switch" data-pref="${k}" ${prefs[k] ? "checked" : ""}></label>`;
   }).join("") + "</div>" + (key === "feed" ? mutedHtml() : "") + (key === "updates" ? `<div class="card">` + updateRow() + rowHtml(`data-do="link" data-url="${REPO}/releases"`, "Все версии", "Что менялось, на GitHub") + "</div>" : "") +
-    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? `<div class="card">${rowHtml('data-do="linkSettings"', "Ссылки из других приложений", Native.linksOn() ? "Посты X, Threads и Bluesky открываются здесь" : "Сейчас открываются не здесь. Нажмите, чтобы включить", "chain")}</div><div class="card">${rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to")}</div>` : "") + "</div>" }),
+    (key === "translate" ? `<p class="note">Каждый новый язык скачивается один раз с сервера Mozilla, тексты никуда не отправляются.</p>${keepHtml()}` : "") + (key === "browser" ? `<div class="card">${rowHtml('data-do="linkSettings"', "Ссылки из других приложений", Native.linksOn() ? "Посты X, Threads, Instagram и Bluesky открываются здесь. Нажмите, чтобы проверить список адресов" : "Сейчас открываются не здесь. Нажмите, чтобы включить", "chain")}</div><div class="card">${rowHtml('data-do="link" data-url="https://easylist.to/"', "Списки блокировки", "EasyList и EasyPrivacy, easylist.to")}</div>` : "") + "</div>" }),
   post: (id) => {
     const t = state.thread?.id === id ? state.thread : { post: state.posts.get(id), comments: [] };
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
     if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
     const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
-    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + after.map((p) => `<div class="comment ${p.net}" data-post="${esc(p.id)}">
-      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${contentHtml(p)}${actsHtml(p)}</div>`).join("") +
+    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + after.map((p) => `<div class="comment ${p.net}" ${p.flat ? "" : `data-post="${esc(p.id)}"`}>
+      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${contentHtml(p)}${!p.flat ? actsHtml(p) : p.likes && prefs.counts ? `<small class="liked">Нравится: ${tiny(p.likes)}</small>` : ""}</div>`).join("") +
       (!can(net, "reply") ? "" : busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
       (can(net, "reply") ? `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` : "") + "</div>" };
   },
@@ -298,10 +299,11 @@ function drawBar(html) {
 }
 function render(keepScroll = true) {
   const route = current(), screen = $("#screen");
-  const key = route ? `${route.name}:${route.arg}` : state.tab === "feed" ? `feed:${state.feed}` : state.tab;
+  const key = route ? `${route.name}:${route.arg}` : state.tab === "reels" ? `reels:${reels.kind}` : state.tab === "feed" ? `feed:${state.feed}` : state.tab;
   const same = screen.dataset.key === key;
   const at = $("#list") ? whereNow() : null; // до любых перемен на экране
   if (screen.dataset.key) state.scroll[screen.dataset.key] = screen.scrollTop;
+  if (!same && screen.dataset.key?.startsWith("reels")) reelsLeave();
   if (!same && at) state.at[screen.dataset.key.slice(5)] = at;
   const s = screens[route ? route.name : state.tab](route?.arg);
   applyLook();
@@ -310,7 +312,10 @@ function render(keepScroll = true) {
     : `<button class="iconbtn" data-do="search" aria-label="Поиск">${icon("search")}</button><div class="tabs" role="group" aria-label="Лента" ><span class="thumb"></span>${[["subs", "Подписки"], ["me", "Для меня"]].map(([k, t]) =>
       `<button data-do="feed" data-to="${k}">${t}</button>`).join("")}</div>
       <button class="iconbtn refresh" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`);
-  if (s.list && same) {
+  $("#bar").hidden = !!s.start;
+  screen.classList.toggle("reelbox", !!s.start);
+  if (s.patch && same) s.patch();
+  else if (s.list && same) {
     const fresh = document.createRange().createContextualFragment(s.html);
     for (const id of ["#alerts", "#foot"]) {
       const now = $(id), next = fresh.querySelector(id).innerHTML;
@@ -321,11 +326,15 @@ function render(keepScroll = true) {
     screen.innerHTML = s.html;
     screen.dataset.key = key;
     screen.scrollTop = !s.list && keepScroll ? state.scroll[key] || 0 : 0;
-    if (s.list) patchList(s.list); else watchVideos();
+    if (s.list) patchList(s.list); else if (s.start) { s.start(); watchTexts(); } else watchVideos();
   }
   drawFresh();
   $("#nav").hidden = !!route;
-  $("#nav").style.setProperty("--i", TABS.findIndex((t) => t[0] === state.tab));
+  // Вкладка рилсов есть только у тех, кто вошёл в Instagram
+  const tabs = TABS.filter((t) => t[0] !== "reels" || hasReels());
+  $("#nav [data-to=reels]").hidden = tabs.length < TABS.length;
+  $("#nav").style.setProperty("--n", tabs.length);
+  $("#nav").style.setProperty("--i", tabs.findIndex((t) => t[0] === state.tab));
   document.querySelectorAll("#nav button").forEach((b) =>
     b.dataset.to === state.tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
 }
@@ -400,11 +409,15 @@ function loadAny(what, failed) {
 // Сообщения от оболочки
 const pauseTimers = {};
 const events = {
-  feed: ({ net, feed }) => { if (feed === state.feed && !stopped(net)) state.trouble[net] = "";
+  covered: ({ on }) => { reels.covered = on; if (on) reelPause(); else reelPlay(); },
+  feed: ({ net, feed }) => { if (feed === "reels" || (feed === "subs" && onReels())) soon("reels", () => loadReels(feed === "reels" ? "me" : "subs"));
+    if (feed === "reels") return;
+    if (feed === state.feed && !stopped(net)) state.trouble[net] = "";
     if (feed === "subs" && isShort() && state.lists.subs.length) return; // новое появится после отбора, до него рисовать нечего
     return soon(feed, () => loadFeed(feed)); },
   status: async ({ net, feed, state: s }) => {
     await loading.get(feed);
+    if (reelsStatus({ net, feed, state: s })) return;
     state.busy[net] = false;
     state.trouble[net] = s === "done" || s === "login" ? "" : s;
     if (s !== "done") state.fetched[feed] = 0; // при следующем открытии ленты попробуем снова
@@ -420,7 +433,7 @@ const events = {
   },
   paused: ({ net, state: s, until }) => {
     Object.assign(state, { trouble: { ...state.trouble, [net]: s }, until: { ...state.until, [net]: until } });
-    if (onFeed()) render(); else if (s) toast(stopText(net));
+    if (onFeed() || onReels()) render(); else if (s) toast(stopText(net));
     clearTimeout(pauseTimers[net]);
     const again = () => { state.fetched = {}; if (onFeed() && !document.hidden) refresh(); };
     if (!s) again(); // проверка пройдена
@@ -436,6 +449,7 @@ const events = {
   },
   moreDone: async ({ what }) => {
     await loading.get(what);
+    if (await reelsMoreDone(what)) return;
     const p = paging.get(what);
     if (!p?.busy || --p.wait > 0) return;
     clearTimeout(p.timer);
@@ -528,7 +542,7 @@ function offerLinks() {
   if (prefs.linksAsked || !prefs.welcomed || Native.linksOn()) return;
   if (!$("#sheet").hidden || !$("#welcome").hidden || view.open || !onFeed() || Object.values(state.busy).some(Boolean)) return void setTimeout(offerLinks, 5000);
   setPref("linksAsked", true);
-  openSheet(`${sheetHead("Открывать ссылки здесь?")}<p>Посты из X, Threads и Bluesky, которые вам присылают, могут открываться сразу в Orbifeed.</p>
+  openSheet(`${sheetHead("Открывать ссылки здесь?")}<p>Посты из X, Threads, Instagram и Bluesky, которые вам присылают, могут открываться сразу в Orbifeed.</p>
     <p>На следующем экране включите открытие ссылок и отметьте нужные адреса. Если установлено приложение самой сети, в его настройках открытие ссылок нужно выключить.</p>
     <button class="primary wide" data-do="linkSettings">Открыть настройки</button><button class="secondary wide" data-do="close">Не сейчас</button>`);
 }
@@ -561,7 +575,7 @@ const sheetHead = (t) => `<div class="sheethead"><h2>${t}</h2><button class="ico
 // ---------- Действия ----------
 const go = (name, arg) => { state.stack.push({ name, arg }); render(false); slide(1); $("#screen").focus(); };
 const copies = (id) => new Set([state.posts.get(id), ...state.lists.subs, ...state.lists.me, ...state.saved, state.thread?.post, ...(state.thread?.comments || []),
-  ...(state.person?.posts || []), ...search.posts, ...rest.list].filter((p) => p?.id === id));
+  ...(state.person?.posts || []), ...search.posts, ...rest.list, ...reels.lists.subs, ...reels.lists.me].filter((p) => p?.id === id));
 function mark(id, on) {
   for (const p of copies(id)) if (p.liked !== on) { p.liked = on; p.likes = Math.max(0, p.likes + (on ? 1 : -1)); }
   api("liked", { id, on });
@@ -574,6 +588,7 @@ function markRepost(id, on) {
 }
 function redrawActs(id) {
   document.querySelectorAll(`[data-acts="${CSS.escape(id)}"]`).forEach((el) => { el.outerHTML = actsHtml(state.posts.get(id)); });
+  document.querySelectorAll(`[data-racts="${CSS.escape(id)}"]`).forEach((el) => { el.innerHTML = reelActs(state.posts.get(id)); });
 }
 const actions = {
   ...viewerActions,
@@ -581,6 +596,7 @@ const actions = {
   ...netActions,
   ...mineActions,
   ...mainActions,
+  ...reelsActions,
   translate: (d) => translateId(d.id),
   getLang: (d) => downloadLang(d.id, d.pairs.split(",")),
   getLangs: () => { const ask = [...tr.ask]; tr.ask.clear(); ask.forEach((l) => fetchLang(l, true)); },
@@ -590,9 +606,11 @@ const actions = {
   tab: async (d) => {
     const dir = Math.sign(TABS.findIndex((t) => t[0] === d.to) - TABS.findIndex((t) => t[0] === state.tab));
     if (!dir && d.to === "feed") return toTop();
+    if (!dir && d.to === "reels") return reelsRefresh();
     if (d.to === "saved") state.saved = remember(await api("saved"));
     state.tab = d.to; render(); slide(dir);
     if (d.to === "mine") loadMine();
+    if (d.to === "reels") openReels();
     if (d.to === "notices") {
       if (Date.now() - state.noticesAt > 60e3) { state.noticesAt = Date.now(); NET_IDS.filter((n) => state.on[n] && NETS[n].own_notices).forEach((n) => visit(`${n}:!`)); }
       loadNotices();
@@ -631,7 +649,7 @@ const actions = {
     if (!state.on[p.net]) return toast(`Сначала войдите в ${NETS[p.net].name}`);
     mark(d.id, on);
     refocus(`[data-acts="${CSS.escape(d.id)}"] .like`);
-    if (on) anim($(`[data-acts="${CSS.escape(d.id)}"] .like .icon`), [{ transform: "scale(.6)" }, { transform: "scale(1.35)" }, { transform: "none" }], 340);
+    if (on) anim($(`:is([data-acts="${CSS.escape(d.id)}"], [data-racts="${CSS.escape(d.id)}"]) .like .icon`), [{ transform: "scale(.6)" }, { transform: "scale(1.35)" }, { transform: "none" }], 340);
     Nets.act("like", d.id, on);
   },
   repost: (d) => {
@@ -651,7 +669,7 @@ const actions = {
       line(`data-do="mute" data-id="${esc(who)}"`, "close", prefs.mutedUsers.includes(who.toLowerCase()) ? "Вернуть автора в ленту" : "Скрыть автора из ленты") +
       line(`data-do="original" data-id="${id}"`, "next", `Открыть на сайте ${esc(NETS[p.net].name)}`));
   },
-  share: (d) => { closeSheet(); Native.share(d.url); },
+  share: (d) => { if (!$("#sheet").hidden) closeSheet(); Native.share(d.url); },
   copyLink: (d) => { closeSheet(); Native.copy(d.url); toast("Ссылка скопирована"); },
   menuTranslate: (d) => { closeSheet(); translateId(d.id); },
   save: async (d) => {
@@ -692,8 +710,8 @@ const actions = {
     setPref("joined", prefs.joined.filter((n) => n !== d.net));
     setPref("me", { ...prefs.me, [d.net]: undefined });
     delete mine.got[d.net];
-    if (isOpen(d.net)) await askNet(d.net, "logout"); else Native.logout(d.net); state.busy[d.net] = false; visited.clear(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
-  cache: async () => { visited.clear(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.at = {}; state.fetched = {}; toast("Загруженные посты удалены"); },
+    if (isOpen(d.net)) await askNet(d.net, "logout"); else Native.logout(d.net); state.busy[d.net] = false; visited.clear(); forgetReels(); Native.clearPictures(); await api("clear", { net: d.net }); await Promise.all([loadFeed("subs"), loadFeed("me")]); toast(`Вы вышли из ${NETS[d.net].name}`); },
+  cache: async () => { visited.clear(); forgetReels(); Native.clearPictures(); await api("clear", {}); state.lists = { subs: [], me: [] }; state.at = {}; state.fetched = {}; toast("Загруженные посты удалены"); },
   reset: () => { for (const k in DEFAULTS) if (!["welcomed", "joined", "places", "mutedUsers", "me"].includes(k)) setPref(k, DEFAULTS[k]); changeLang(); render(); toast("Настройки сброшены"); },
   welcome: () => showWelcome(0),
   wstep: (d) => showWelcome(Number(d.n)),
@@ -706,7 +724,7 @@ const loadAfterPrefs = () => setTimeout(() => { state.lists.me = []; delete stat
 document.addEventListener("click", (e) => {
   if (Date.now() - swipedAt < 300) return; // это был жест, а не нажатие
   const b = e.target.closest("[data-do]");
-  if (b) return actions[b.dataset.do](b.dataset);
+  if (b) return actions[b.dataset.do](b.dataset, undefined, b);
   if (e.target.id === "shade") return closeSheet();
   const post = e.target.closest("[data-post]");
   if (post && !e.target.closest("button, .poll") && !String(getSelection())) actions.open({ id: post.dataset.post });
@@ -794,7 +812,7 @@ document.addEventListener("visibilitychange", () => {
 // ---------- Жесты ----------
 // Вбок по ленте: «Подписки» и «Для меня». Вправо на открытом экране: назад.
 let swipe = null, swipedAt = 0;
-const swipeSide = () => (onFeed() ? (state.feed === "subs" ? -1 : 1) : current() ? 1 : 0);
+const swipeSide = () => (onFeed() ? (state.feed === "subs" ? -1 : 1) : onReels() ? (reels.kind === "subs" ? -1 : 1) : current() ? 1 : 0);
 function swipeDraw() {
   if (!motion()) return;
   const s = $("#screen"), thumb = $(".thumb");
@@ -807,7 +825,7 @@ function swipeEnd(go) {
   if (!on) return;
   swipedAt = Date.now();
   const clean = () => { s.style.transform = s.style.willChange = ""; if (thumb) thumb.style.transition = thumb.style.transform = ""; };
-  const next = () => { clean(); if (onFeed()) actions.feed({ to: state.feed === "subs" ? "me" : "subs" }, 90); else actions.back({}, 90); };
+  const next = () => { clean(); if (onFeed()) actions.feed({ to: state.feed === "subs" ? "me" : "subs" }, 90); else if (onReels()) actions.reelsKind({ to: reels.kind === "subs" ? "me" : "subs" }, 90); else actions.back({}, 90); };
   if (!go) { clean(); anim(s, [{ transform: `translateX(${shift}px)` }, { transform: "none" }], 200); return; }
   const out = anim(s, [{ transform: `translateX(${shift}px)`, opacity: 1 }, { transform: `translateX(${side * s.clientWidth}px)`, opacity: 0 }], 110, true);
   if (out) out.onfinish = () => { next(); out.cancel(); }; else next();

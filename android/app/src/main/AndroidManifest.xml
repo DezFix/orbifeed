@@ -42,6 +42,8 @@
                 <data android:host="www.threads.com" />
                 <data android:host="threads.net" />
                 <data android:host="www.threads.net" />
+                <data android:host="instagram.com" />
+                <data android:host="www.instagram.com" />
                 <data android:host="bsky.app" />
             </intent-filter>
             <!-- «Поделиться» из любого приложения -->

@@ -98,7 +98,7 @@ X = "/xrpc/app.bsky.feed."
 def test_configs_are_alike():
     assert {frozenset(m.CONFIG) for m in OPEN.values()} == {frozenset(bluesky.CONFIG)}
     assert set(server.public_nets()["x"]) == set(server.public_nets()["b"])
-    assert [n["id"] for n in json.loads(server.nets_json())] == ["x", "t"]  # оболочка новых сетей не касается
+    assert [n["id"] for n in json.loads(server.nets_json())] == ["x", "t", "i"]  # оболочка новых сетей не касается
 
 
 def test_bluesky_refreshes_key_once_and_keeps_it(sky, fake):

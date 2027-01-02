@@ -9,9 +9,11 @@ CONFIG = {
     "sites": ["https://www.threads.com", "https://threads.com", "https://www.threads.net", "https://www.instagram.com"],
     "origins": ["https://www.threads.com", "https://www.threads.net"],
     "feeds": {"subs": "https://www.threads.com/following", "me": "https://www.threads.com/for_you"},
+    "can": ["like", "repost", "follow", "send", "reply", "search", "notices"],
     "notices": "https://www.threads.com/activity",
     "publish": "https://www.threads.com/intent/post?text={text}",
     "reply": "",  # отвечаем на странице самого поста
+    "thread": "", "walls": {},  # комментарии на странице поста, отказ виден по ответам
     "profile": "https://www.threads.com/@{user}",
     "tabs": [{"id": "", "name": "Посты", "path": "", "flag": ""}, {"id": "replies", "name": "Ответы", "path": "/replies", "flag": ""},
              {"id": "media", "name": "Медиа", "path": "/media", "flag": ""}, {"id": "reposts", "name": "Репосты", "path": "/reposts", "flag": ""}],

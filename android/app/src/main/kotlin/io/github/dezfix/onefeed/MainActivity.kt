@@ -78,6 +78,7 @@ class MainActivity : Activity() {
         ui = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.allowFileAccess = false
+            settings.mediaPlaybackRequiresUserGesture = false // следующий рилс играет сразу, без нажатия
             webViewClient = UiClient()
             addJavascriptInterface(Bridge(), "Native")
             setBackgroundColor(back()) // иначе WebView белый, пока грузится страница
@@ -146,7 +147,7 @@ class MainActivity : Activity() {
     private fun paused(net: Net) = net.limits.blocked().also { if (it) tellPause(net) }
 
     /** Сеть отказала: останавливаем всё, что с ней начато. */
-    private fun refused(net: Net, c: Caught) = net.limits.check(c).also { if (it) loaders[net.id]?.stop() }
+    private fun refused(net: Net, c: Caught) = net.limits.check(c).also { if (it) listOf(net.id, place(net, REELS)).forEach { loaders[it]?.stop() } }
 
     // ---------- Скрытые страницы ----------
     private fun makePage(net: Net, died: (NetPage) -> Unit) =
@@ -156,12 +157,16 @@ class MainActivity : Activity() {
         Actor(net, { died -> NetPage(this, net, captureJs, { _, c -> refused(net, c) }, died).also { root.addView(it.web, 0, FrameLayout.LayoutParams(-1, -1)) } }) { result -> tell("acted", result) }
     }
 
-    private fun loader(net: Net) = loaders.getOrPut(net.id) {
-        FeedLoader(net, makePage = { makePage(net) { loaders[net.id]?.died() } }) { feed, state ->
+    /** Рилсы открыты в своём окне, чтобы не сбивать загрузку ленты. */
+    private fun place(net: Net, feed: String) = if (feed == REELS) "${net.id}:$REELS" else net.id
+
+    private fun loader(net: Net, feed: String) = place(net, feed).let { key -> loaders.getOrPut(key) { makeLoader(net, key) } }
+
+    private fun makeLoader(net: Net, key: String) =
+        FeedLoader(net, makePage = { makePage(net) { loaders[key]?.died() } }) { feed, state ->
             tell("status", JSONObject().put("net", net.id).put("feed", feed).put("state", state))
             if (state == "done" && net.meJs.isNotEmpty()) for (ms in longArrayOf(300, 1_500, 2_700)) root.postDelayed({ whoAmI(net) }, ms) // пока страница ещё не заснула
         }
-    }
 
     /** Имя вошедшего человека берём с уже открытой страницы: лишних обращений к сети нет. */
     private fun whoAmI(net: Net) {
@@ -246,7 +251,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (count > 0) from.news++
                 // Пустой, но успешный ответ значит, что новых постов нет, это не ошибка
-                if (count > 0 || (net.exact && c.status == 200)) loaders[net.id]?.got(real)
+                if (count > 0 || (net.exact && c.status == 200)) loaders.values.firstOrNull { it.page === from }?.got(real)
             }
         }
     }
@@ -254,7 +259,7 @@ class MainActivity : Activity() {
     private fun refresh(feed: String, id: String, round: Long) {
         val net = nets[id] ?: return
         val state = if (!net.loggedIn()) "login" else if (!NetPage.supported()) "old" else if (paused(net)) net.limits.state else null
-        if (state == null) return loader(net).refresh(feed, round)
+        if (state == null) return loader(net, feed).refresh(feed, round)
         if (state == "login") tell("logins", logins())
         tell("status", JSONObject().put("net", id).put("feed", feed).put("state", state))
     }
@@ -264,10 +269,22 @@ class MainActivity : Activity() {
         val net = nets[what.substringBefore(":")] ?: return
         val done = { ok: Boolean -> tell("threadDone", JSONObject().put("post", what).put("ok", ok)) }
         if (!net.loggedIn() || !NetPage.supported() || paused(net)) return done(false)
-        load(net, what, url, 0, done)
+        if (!net.apart || !what.substringAfter(":").first().isDigit()) return load(net, what, url, 0, done = done)
+        known(what) { own ->
+            if (own != null) load(net, what, net.threadUrl(own), 0, own, done)
+            // Пост открыт по ссылке: сначала читаем его самого, потом комментарии
+            else load(net, what, url, 0) { ok -> known(what) { if (ok && it != null) load(net, what, net.threadUrl(it), 0, it, done) else done(ok) } }
+        }
     }
 
-    private fun load(net: Net, what: String, url: String, attempt: Int, done: (Boolean) -> Unit) {
+    /** Адрес поста, если он уже есть в хранилище. */
+    private fun known(id: String, action: (String?) -> Unit) = worker.execute {
+        val json = core.callAttr("post_info", id).toString()
+        runOnUiThread { action(if (json.isEmpty()) null else JSONObject(json).getString("url")) }
+    }
+
+    /** spare — что открыть со второй попытки: вдруг отдельной страницы комментариев у поста нет. */
+    private fun load(net: Net, what: String, url: String, attempt: Int, spare: String = url, done: (Boolean) -> Unit) {
         val p = postPage(net, what)
         p.post = what
         p.got = false
@@ -277,7 +294,7 @@ class MainActivity : Activity() {
         p.after(job, 4_000) { if (!net.exact || !p.got || what.endsWith(":!")) turn(p) }
         // Всё пришло и новых ответов нет: не держим страницу включённой до конца срока
         for (second in (if (net.exact) 4 else 8)..11) p.after(job, second * 1_000L) { if (p.quiet(2_500)) { p.cancel(); p.rest(); done(true) } }
-        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.rest(); done(p.got) } else load(net, what, url, 1, done) }
+        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.rest(); done(p.got) } else load(net, what, spare, 1, spare, done) }
     }
 
     /** Сеть догружает посты, только когда страницу листают. У самого конца сдвигаемся вверх и обратно, иначе она не заметит. */
@@ -318,12 +335,14 @@ class MainActivity : Activity() {
         val p = Panel(this, net, blocker, { prefs }, dark(), { if (login && net!!.loggedIn() && panel === it) it.view.postDelayed({ if (panel === it) it.close() }, 1200) }) {
             panel?.let { root.removeView(it.view) }
             panel = null
+            tell("covered", JSONObject().put("on", false))
             CookieManager.getInstance().flush()
             // Человек видел страницу сети и мог пройти проверку: пробуем снова. Просьбу подождать это не отменяет
             if (net != null && before == net.limits.state && before != "limited") net.limits.clear()
             tell("logins", logins())
         }
         panel = p
+        tell("covered", JSONObject().put("on", true))
         root.addView(p.view, FrameLayout.LayoutParams(-1, -1))
         p.open(url)
     }
@@ -331,7 +350,7 @@ class MainActivity : Activity() {
     private fun openLink(url: String) {
         val uri = Uri.parse(url)
         if (uri.scheme != "https" && uri.scheme != "http") return
-        val own = nets.values.firstOrNull { it.owns(url) }
+        val own = nets.values.firstOrNull { it.lives(url) } ?: nets.values.firstOrNull { it.owns(url) }
         if (own != null) return show(own, url)
         if (prefs.inApp) return show(null, url)
         try { startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) { show(null, url) }
@@ -404,12 +423,12 @@ class MainActivity : Activity() {
             ids.split(",").forEach { id ->
                 val done = { tell("moreDone", JSONObject().put("what", feed).put("net", id)) }
                 val net = nets[id]
-                val page = if (":" in feed) postPages.values.firstOrNull { it.post == feed } else loaders[id]?.page?.takeIf { it.feed == feed }
+                val page = if (":" in feed) postPages.values.firstOrNull { it.post == feed } else net?.let { loaders[place(it, feed)] }?.page?.takeIf { it.feed == feed }
                 val url = if (net != null && ":" in feed) address(net, feed.substringAfter(":")) else null
                 if (net != null && paused(net)) done()
                 else if (page != null) scroll(page, SCROLLS, done = done)
-                else if (net != null && url != null) load(net, feed, url, 1) { done() } // страницу уже занял другой человек
-                else if (net != null && ":" !in feed && net.loggedIn() && NetPage.supported()) loader(net).let { l -> l.reopen(feed) { l.page?.takeIf { !paused(net) }?.let { scroll(it, SCROLLS, done = done) } ?: done() } }
+                else if (net != null && url != null) load(net, feed, url, 1, done = { done() }) // страницу уже занял другой человек
+                else if (net != null && ":" !in feed && net.loggedIn() && NetPage.supported()) loader(net, feed).let { l -> l.reopen(feed) { l.page?.takeIf { !paused(net) }?.let { scroll(it, SCROLLS, done = done) } ?: done() } }
                 else done()
             }
         }
@@ -483,10 +502,10 @@ class MainActivity : Activity() {
             panel?.let { p -> p.onAuth = { answer -> p.view.post { if (panel === p) p.close(); tell("auth", JSONObject().put("url", answer)) } } }
         }
         @JavascriptInterface fun logout(id: String) = main {
-            loaders.remove(id)?.close()
+            for (key in listOf(id, "$id:$REELS")) loaders.remove(key)?.close()
             postPages.keys.filter { it.startsWith("$id:") }.forEach { postPages.remove(it)?.destroy() }
             actors.remove(id)?.close()
-            nets[id]?.logout()
+            nets[id]?.let { net -> net.logout(nets.values.filter { it !== net && it.loggedIn() }) }
             nets[id]?.limits?.clear()
             root.postDelayed({ tell("logins", this@MainActivity.logins()) }, 400)
         }
@@ -537,6 +556,7 @@ class MainActivity : Activity() {
     private companion object {
         const val TAG = "onefeed"
         const val SAVE = 8
+        const val REELS = "reels"
         /** Threads листает не саму страницу, а блок внутри неё, поэтому сначала находим, что прокручивается. */
         const val SCROLL = """(() => {
             const page = document.scrollingElement;
