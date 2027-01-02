@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS prefs(one INTEGER PRIMARY KEY CHECK(one = 1), data TE
 
 PORTION = 40  # сколько постов в «Главном» за один заход
 WINDOW = 36 * 3600  # старше этого в «Главное» не берём
+FEW = 10  # но меньше стольких постов не показываем, даже если свежих нет
 # Чем внимательнее человек к посту, тем больше вес. Лайк, репост и сохранение считаются отдельно, по единице
 POINTS = {"shown": 0, "read": 0.3, "open": 0.5, "media": 0.3, "person": 0.4, "reply": 1, "more": 4, "less": -4}
 
@@ -308,6 +309,12 @@ class Store:
                 quota = max(quota, least, min(10, -(-len(fresh) // 5)))  # порция набрана, но самое интересное всё же покажем
             for p, why in self._best(fresh, recent, quota, now):
                 self.db.execute("UPDATE feeds SET pick = ?, why = ? WHERE feed = 'subs' AND id = ?", (now, why, p["id"]))
+            # Свежего почти нет: лучше показать записи постарше, чем пустую ленту
+            lack = 0 if left else FEW - self.db.execute("SELECT COUNT(*) FROM feeds WHERE feed = 'subs' AND pick > 0").fetchone()[0]
+            if lack > 0:
+                older = self._posts("SELECT p.data FROM feeds f JOIN posts p USING(id) WHERE f.feed = 'subs' AND COALESCE(f.pick, 0) = 0 ORDER BY p.ts DESC LIMIT 60")
+                for p, why in self._best(older, [], lack, now):
+                    self.db.execute("UPDATE feeds SET pick = ?, why = ? WHERE feed = 'subs' AND id = ?", (now, why, p["id"]))
             if not left:
                 self.db.execute("UPDATE feeds SET pick = 0 WHERE feed = 'subs' AND pick IS NULL")
 

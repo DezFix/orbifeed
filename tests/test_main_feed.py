@@ -98,3 +98,22 @@ def test_old_database_gets_a_choice_at_once(tmp_path):
     assert "500" in ids(s.main())
     s.clear()
     assert s.db.execute("SELECT COUNT(*) FROM authors").fetchone()[0] == 1  # очистка постов не стирает интересы
+
+
+def test_old_posts_are_better_than_an_empty_feed(store):
+    store.add_feed("subs", [post(100 + i, f"o{i}", ago=5 * 86400) for i in range(30)])
+    store.pick(left=1)
+    store.pick()
+    assert len(store.main()) == 10
+    store.pick()
+    assert len(store.main()) == 10  # каждое обновление не добавляет ещё десять
+    store.add_feed("subs", [post(200 + i, f"n{i}") for i in range(3)])
+    store.pick()
+    assert len(store.main()) == 13
+
+
+def test_feed_emptied_by_an_earlier_version_recovers(store):
+    store.add_feed("subs", [post(100 + i, f"o{i}", ago=5 * 86400) for i in range(4)])
+    store.db.execute("UPDATE feeds SET pick = 0")
+    store.pick()
+    assert len(store.main()) == 4 and store.rest()["count"] == 0
