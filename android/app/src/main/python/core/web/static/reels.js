@@ -14,6 +14,13 @@ function reelActs(p) {
     b("share", "out", "Поделиться", "") + b("save", "save", p.saved ? "Убрать из сохранённого" : "Сохранить", "", p.saved) +
     b("reelDownload", "down", "Скачать видео", "") + b("more", "more", "Ещё", "");
 }
+// Описание свёрнуто до двух строк, теги видны сразу: по ним понятно, о чём ролик
+function aboutHtml(p) {
+  if (!p.text) return `<small class="rmusic">Автор не добавил описание</small>`;
+  const tags = [...new Set(p.text.match(/(?<![\p{L}\p{N}&/])#[\p{L}\p{N}_]+/gu) || [])], long = p.text.length > 64 || p.text.includes("\n");
+  return `<div class="rabout"><div class="rtext" data-do="reelText">${textBlock(p.id, p.net, p.text, p.lang)}</div>${tags.length ? `<div class="rtags">${tags.map((t) => `<button data-do="tag" data-text="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
+    ${long ? `<button class="rmore" data-do="reelText" aria-expanded="false">Показать всё описание</button>` : ""}</div>`;
+}
 function reelHtml(p) {
   const m = p.media[0], tall = m.w && m.h && m.h / m.w > 1.5;
   return `<section class="reel ${p.net} ${tall ? "tall" : ""}" data-reel="${esc(p.id)}" aria-label="Ролик: ${esc(p.name)}">
@@ -21,7 +28,7 @@ function reelHtml(p) {
     <button class="rtap" data-do="reelTap" aria-label="Остановить или продолжить"><span class="play" hidden></span></button>
     <div class="racts" data-racts="${esc(p.id)}">${reelActs(p)}</div>
     <div class="rinfo"><button class="rwho" data-do="person" data-id="${esc(personId(p))}">${avatarHtml(p)}<strong>${esc(p.name)}</strong></button>
-      ${p.text ? `<div class="rtext" data-do="reelText">${textBlock(p.id, p.net, p.text, p.lang)}</div>` : ""}${p.music ? `<small class="rmusic">${esc(p.music)}</small>` : ""}</div>
+      ${aboutHtml(p)}${p.music ? `<small class="rmusic">${esc(p.music)}</small>` : ""}</div>
     <div class="rbar"><span class="rtime" aria-hidden="true"></span><i></i><input type="range" min="0" max="1000" value="0" aria-label="Место в ролике"></div></section>`;
 }
 function reelsNote() {
@@ -233,7 +240,11 @@ const reelsActions = {
   },
   reelsSound: () => { reels.sound = !reels.sound; drawSound(); const v = reels.live?.querySelector("video"); if (v) v.muted = !reels.sound; },
   reelDownload: (d) => { const p = state.posts.get(d.id); Native.save(p.media[0].url, `instagram_${p.user}_${p.key}.mp4`); },
-  reelText: (d, from, el) => el.classList.toggle("open"),
+  reelText: (d, from, el) => {
+    const box = el.closest(".rabout"), on = box.classList.toggle("open"), more = box.querySelector(".rmore");
+    if (more) { more.textContent = on ? "Свернуть" : "Показать всё описание"; more.setAttribute("aria-expanded", on); }
+    if (!on) box.querySelector(".rtext").scrollTop = 0;
+  },
   // Одно касание — пауза, два — лайк
   reelTap: () => {
     const el = reels.live, v = el?.querySelector("video");

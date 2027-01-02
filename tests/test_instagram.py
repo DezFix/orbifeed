@@ -63,7 +63,28 @@ def test_comments_with_replies(store):
     assert server.ingest("i", "", "", "", "i:1", json.dumps(nested)) == 2
     got = store.comments("i:1")
     assert [(c["id"], c["user"], c["likes"], c["flat"]) for c in got] == [("i:c5", "anna", 2, True), ("i:c6", "boris", 0, True)]
+    assert [c["up"] for c in got] == ["", "i:c5"]
     assert store.person("i:@anna")["posts"] == []  # комментарий — не пост
+
+
+def test_replies_come_by_button(store):
+    server.ingest("i", "", FOLLOWING, "subs", "", insta_body(insta("1")))
+    server.ingest("i", "", "", "", "i:1", insta_comments(("5", "Что за сериал?", "anna", 2), kids=2))
+    answers = json.dumps({"child_comments": json.loads(insta_comments(("6", "«Тьма»", "boris", 0), ("7", "Спасибо", "anna", 0)))["comments"], "child_comment_count": 2})
+    url = "https://www.instagram.com/api/v1/media/1/comments/5/child_comments/?min_id="
+    assert server.ingest("i", url, "", "", "i:1", answers) == 2
+    assert [(c["id"], c["up"], c["replies"]) for c in store.comments("i:1")] == [("i:c5", "", 2), ("i:c6", "i:c5", 0), ("i:c7", "i:c5", 0)]
+    # Тот же ответ без указания, кому он, место в разговоре не теряет
+    server.ingest("i", "", "", "", "i:1", insta_comments(("6", "«Тьма»", "boris", 1)))
+    assert store.comments("i:1")[1]["up"] == "i:c5"
+
+
+def test_description_keeps_tags(store):
+    clip = insta("1", "Лучшая сцена\n.\n.\n.\n#тьма #dark", **VIDEO)
+    server.ingest("i", "", REELS, "reels", "", insta_body(clip))
+    assert store.reels(True)[0]["text"] == "Лучшая сцена\n\n#тьма #dark"
+    server.ingest("i", "", REELS, "reels", "", insta_body({**clip, "caption": None}))
+    assert store.reels(True)[0]["text"] == "Лучшая сцена\n\n#тьма #dark"
 
 
 def test_people(store):

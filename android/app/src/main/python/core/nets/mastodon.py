@@ -233,7 +233,7 @@ def convert(st, names=None, quote=True):
         ts=when(st["created_at"]), at=when(outer["created_at"]) if outer is not st else 0, by=shown_name(outer["account"]) if outer is not st else "", text=text,
         likes=st.get("favourites_count") or 0, reposts=st.get("reblogs_count") or 0, replies=st.get("replies_count") or 0, liked=bool(st.get("favourited")),
         reposted=bool(st.get("reblogged")), lang=(st.get("language") or "")[:2], media=media, link=link, poll=poll, quote=as_quote(convert(quoted, quote=False)) if quoted else None,
-        is_reply=bool(st.get("in_reply_to_id")), reply_to=answered(to, who["acct"]), veil=spoiler or ("Автор отметил снимки как деликатные" if st.get("sensitive") and media else ""), veil_all=bool(spoiler))
+        is_reply=bool(st.get("in_reply_to_id")), up=f"m:{st['in_reply_to_id']}" if st.get("in_reply_to_id") else "", reply_to=answered(to, who["acct"]), veil=spoiler or ("Автор отметил снимки как деликатные" if st.get("sensitive") and media else ""), veil_all=bool(spoiler))
 
 
 def convert_media(a):

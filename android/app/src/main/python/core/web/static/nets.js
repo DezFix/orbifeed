@@ -59,6 +59,7 @@ const Nets = {
     if (!isOpen(net)) return Native.act(kind, id, on);
     askNet(net, "act", { kind, id, on }).then((r) => events.acted({ kind, id, on, ok: r.ok, clicked: r.state === "unsure", paused: r.state === "limited" }));
   },
+  replies: (post, comment) => Native.replies(post, comment), // только там, где у комментария нет своей страницы
   send(net, text, reply) {
     if (!isOpen(net)) return Native.send(net, text, reply);
     askNet(net, "send", { text, reply }).then((r) => events.acted({ kind: "send", id: net, on: true, ok: r.ok, clicked: r.state === "unsure", paused: r.state === "limited" }));

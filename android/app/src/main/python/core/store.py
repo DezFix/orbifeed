@@ -72,6 +72,11 @@ class Store:
         return posts
 
     def _put(self, post):
+        # Не каждый ответ сети полный: пустое не должно стирать известные текст и место в разговоре
+        if not post["text"] or not post.get("up"):
+            row = self.db.execute("SELECT data FROM posts WHERE id = ?", (post["id"],)).fetchone()
+            old = json.loads(row[0]) if row else {}
+            post = {**post, "text": post["text"] or old.get("text", ""), "up": post.get("up") or old.get("up", "")}
         self.db.execute("INSERT OR REPLACE INTO posts VALUES(?,?,?,?,?)",
                         (post["id"], post["net"], post.get("at") or post["ts"], json.dumps(post, ensure_ascii=False), time.time()))
 

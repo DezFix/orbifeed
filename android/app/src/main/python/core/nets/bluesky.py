@@ -276,12 +276,14 @@ def convert(v, to="", quote=True):
     key, user = key_of(v["uri"]), name_of(author)
     media, link, quoted = convert_embed(v.get("embed") or {}, quote)
     langs = record.get("langs") or []
+    above = dig(record, "reply", "parent", "uri") or ""
     bad = next((VEILS[x["val"]] for x in v.get("labels") or [] if x.get("val") in VEILS and not x.get("neg")), "")
     return new_post("b", key, url=f"https://bsky.app/profile/{user}/post/{key.split('/')[1]}", name=author.get("displayName") or user, user=user,
         avatar=web_url(author.get("avatar")), ts=min(filter(None, (when(record.get("createdAt")), when(v.get("indexedAt")), int(time.time())))),
         text=full_text(record), likes=v.get("likeCount") or 0, reposts=v.get("repostCount") or 0, replies=v.get("replyCount") or 0,
         liked=bool(mine.get("like")), reposted=bool(mine.get("repost")), lang=langs[0][:2] if len(langs) == 1 else "",
-        media=media, link=link, quote=quoted, is_reply=bool(record.get("reply")), reply_to=answered(to if to != "handle.invalid" else "", user), veil=bad)
+        media=media, link=link, quote=quoted, is_reply=bool(record.get("reply")), reply_to=answered(to if to != "handle.invalid" else "", user), veil=bad,
+        up=f"b:{key_of(above)}" if above.count("/") == 4 else "")
 
 
 def full_text(record):

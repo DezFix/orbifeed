@@ -61,5 +61,5 @@ def insta_body(*medias, others=()):
     return json.dumps({"data": {"xdt_api__v1__feed__timeline__connection": {"edges": edges, "page_info": {"has_next_page": True}}}})
 
 
-def insta_comments(*items, at=1798900000):
-    return json.dumps({"comments": [{"pk": k, "text": t, "user": {"pk": "5", "username": u, "full_name": "", "profile_pic_url": ""}, "created_at": at, "comment_like_count": n, "child_comment_count": 0} for k, t, u, n in items]})
+def insta_comments(*items, at=1798900000, kids=0):
+    return json.dumps({"comments": [{"pk": k, "text": t, "user": {"pk": "5", "username": u, "full_name": "", "profile_pic_url": ""}, "created_at": at, "comment_like_count": n, "child_comment_count": kids} for k, t, u, n in items]})

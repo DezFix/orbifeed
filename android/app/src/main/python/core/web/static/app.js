@@ -161,8 +161,7 @@ const screens = {
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
     if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
     const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
-    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + after.map((p) => `<div class="comment ${p.net}" ${p.flat ? "" : `data-post="${esc(p.id)}"`}>
-      <div class="by">${nameHtml(p)}<span class="time">${ago(p.ts)}</span></div>${contentHtml(p)}${!p.flat ? actsHtml(p) : p.likes && prefs.counts ? `<small class="liked">Нравится: ${tiny(p.likes)}</small>` : ""}</div>`).join("") +
+    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + commentsHtml(after) +
       (!can(net, "reply") ? "" : busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
       (can(net, "reply") ? `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` : "") + "</div>" };
   },
@@ -465,6 +464,7 @@ const events = {
     if (current()?.arg === what || (isMyList(what) && state.tab === "mine" && !current())) render();
     maybeMore();
   },
+  repliesDone,
   thread: ({ post }) => soon(post, () => loadAny(post, false)),
   threadDone: ({ post, ok }) => { visiting.delete(post); if (ok) visited.set(post, Date.now()); if (!ok && state.tab === "mine" && !current() && isMe(baseOf(post))) mineFailed(post).then(render); return loadAny(post, !ok).then(() => maybeMore()); },
   logins: (on) => {
@@ -594,6 +594,7 @@ const actions = {
   ...viewerActions,
   ...peopleActions,
   ...netActions,
+  ...talkActions,
   ...mineActions,
   ...mainActions,
   ...reelsActions,

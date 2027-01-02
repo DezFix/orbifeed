@@ -31,6 +31,7 @@ window.Native = new Proxy({}, { get: (_, name) => (...a) => { calls.push([name, 
   if (name === 'linksOn') return !window.linksOff;
   if (name === 'findMe') setTimeout(() => onNative('found', { net: a[0], user: window.noName ? '' : 'marina_demo' }), 400);
   if (name === 'visit') later('threadDone', { post: a[0], ok: !a[0].includes('404') });
+  if (name === 'replies') setTimeout(() => fetch('/fake/0').then(() => onNative('repliesDone', { comment: a[1], ok: !window.shimFail })), 900);
   if (name === 'act') later('acted', { kind: a[0], id: a[1], on: a[2], ok: !window.shimFail, clicked: false });
   if (name === 'send') later('acted', { kind: 'send', id: a[0], on: true, ok: !window.shimFail, clicked: true });
   if (name === 'save') later('savedFile', { ok: true });
@@ -78,7 +79,7 @@ if __name__ == "__main__":
 
     def with_fake(key):
         app = plain_app(key)
-        app.get("/fake/<int:n>")(lambda n: {"count": fake["page"](n)})
+        app.get("/fake/<int:n>")(lambda n: {"count": fake["page" if n else "replies"](n)})
         return app
 
     server.create_app = with_fake
@@ -93,12 +94,13 @@ if __name__ == "__main__":
 
     server.render_template = with_shim
     long = " ".join(["Длинный пост о прогулке вдоль берега."] * 6)
+    talk = [tweet(str(210 + i), f"Ответ {i} на ответ", user=u, when=when, legacy={"in_reply_to_status_id_str": up, "in_reply_to_screen_name": "marina_demo", "conversation_id_str": "101"}) for i, (up, u) in enumerate([("201", "boris"), ("210", "anna"), ("201", "vera"), ("201", "gleb")])]
     reply = tweet("201", "Ответ с <b>тегом</b>", when=when, legacy={"in_reply_to_status_id_str": "101", "conversation_id_str": "101"})
     for name in ("HomeLatestTimeline", "HomeTimeline"):
         server.ingest("x", name, "", "", "", x_body(tweet("101", "Два часа искал ошибку https://news.example/a", when=when), *[tweet(str(i), long, when=when) for i in range(110, 125)]))
     for page in ("/following", "/for_you"):
         server.ingest("t", "", page, "", "", t_body(thread("301", "Кто встретил козу?", taken_at=int(time.time()) - 300)))
-    server.ingest("x", "TweetDetail", "", "", "x:101", x_body(tweet("101", "Два часа искал ошибку https://news.example/a", when=when), reply))
+    server.ingest("x", "TweetDetail", "", "", "x:101", x_body(tweet("101", "Два часа искал ошибку https://news.example/a", when=when), reply, *talk))
     pic = "https://upload.wikimedia.org/wikipedia/commons/thumb/{}"
     shots = [pic.format(n) for n in ("a/a7/Camponotus_flavomarginatus_ant.jpg/960px-Camponotus_flavomarginatus_ant.jpg", "3/3a/Cat03.jpg/960px-Cat03.jpg")]
     fake_open_nets(shots)
@@ -140,8 +142,9 @@ if __name__ == "__main__":
     clip_i = lambda key, text, h=1920, **more: insta(key, text, taken_at=int(time.time()) - int(key) % 100 * 60, product_type="clips", video_versions=[{"url": flower}], image_versions2={"candidates": [{"url": shots[1], "width": 960}]}, original_width=1080, original_height=h, **more)
     still = {"image_versions2": {"candidates": [{"url": shots[0], "width": 960}]}, "original_width": 960, "original_height": 640}
     server.ingest("i", "", "https://www.instagram.com/?variant=following", "subs", "", insta_body(insta("801", "Снимок из Instagram #море", taken_at=int(time.time()) - 30, carousel_media=[still, still]), *[clip_i(str(810 + i), f"Ролик {i} из подписок. " + "Длинная подпись про прогулку у моря. " * 4, 1920 if i % 2 else 700) for i in range(3)]))
-    server.ingest("i", "", "https://www.instagram.com/reels/", "reels", "", insta_body(*[clip_i(str(820 + i), f"Рекомендованный ролик {i}") for i in range(6)]))
-    server.ingest("i", "", "", "", "i:810", insta_comments(("1", "Какая красота!", "boris", 3), ("2", "Где это снято?", "anna", 0), at=int(time.time())))
+    server.ingest("i", "", "https://www.instagram.com/reels/", "reels", "", insta_body(*[clip_i(str(820 + i), f"Рекомендованный ролик {i}" + "\n.\n.\nСцена из сериала, который все обсуждают.\n#сериал #кино #тьма #чтопосмотреть #детектив" * (i == 0)) for i in range(6)]))
+    server.ingest("i", "", "", "", "i:810", insta_comments(("1", "Какая красота!", "boris", 3), ("2", "Где это снято?", "anna", 0), at=int(time.time()), kids=3))
+    fake["replies"] = lambda n: server.ingest("i", "/api/v1/media/810/comments/1/child_comments/", "", "", "i:810", insta_comments(("11", "@boris согласна", "vera", 1), ("12", "@boris и я", "gleb", 0), ("13", "@vera да", "anna", 0), at=int(time.time())))
     for i, words in enumerate(["Heute war das Wetter schön und wir sind lange am Fluss spazieren gegangen.", "Hoy hemos visto el mar por primera vez en muchos años.", "The museum opens again next week after a long renovation."]):
         server.ingest("x", "HomeTimeline", "", "me", "", x_body(tweet(str(500 + i), words, user=f"guest{i}", legacy={"lang": ["de", "es", "en"][i]})), 2)
     # Шумные и тихие авторы: видно, как «Главное» выбирает из сотни постов

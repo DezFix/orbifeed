@@ -266,7 +266,7 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 .racts .like[aria-pressed="true"] { color: #f58bb9; } .racts .save[aria-pressed="true"] .icon { fill: currentColor; }
 .rinfo { position: absolute; left: 0; right: 0; bottom: 0; padding: 48px 70px 34px 14px; background: linear-gradient(transparent, rgb(8 13 17 / .8)); pointer-events: none; } .rinfo > * { pointer-events: auto; }
 .rwho { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 48px; } .rwho strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rwho .ava { flex: none; width: 36px; height: 36px; box-shadow: none; }
-.rtext { max-height: 2.9em; overflow: hidden; cursor: pointer; } .rtext.open { max-height: 40vh; overflow-y: auto; } .rtext .inline, .rtext .translate { color: #fff; } .rmusic { color: #fff; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rtext { max-height: 2.9em; overflow: hidden; cursor: pointer; } .open > .rtext { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; } .rtext .inline, .rtext .translate { color: #fff; } .rmusic { color: #fff; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Видна тонкая полоска, а нажимать можно на всю высоту */
 .rbar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; height: 36px; } .rbar::before, .rbar i { content: ""; position: absolute; left: 14px; right: 14px; bottom: 12px; height: 4px; border-radius: 2px; background: rgb(255 255 255 / .3); } .rbar i { background: #fff; transform: scaleX(0); transform-origin: left; }
 .seeking .rbar::before, .seeking .rbar i { height: 8px; bottom: 10px; }
@@ -275,5 +275,10 @@ button.clip { cursor: pointer; } .clip video { pointer-events: none; }
 .seeking > :is(.rinfo, .racts) { opacity: 0; }
 .rend { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; } .rend .primary { background: #fff; color: #14202a; }
 #screen.reelbox :focus-visible { outline-color: #fff; outline-offset: -3px; } .liked { padding: 4px 0 8px; }
-.reel.on > img { opacity: 0; } .rtext:not(.open) .translate { display: none; }
+.reel.on > img { opacity: 0; } .rabout:not(.open) .translate, .open > .rtags { display: none; }
 @media (max-height: 480px) { .racts { grid-template-rows: repeat(3, auto); grid-auto-flow: column; } .rinfo { padding-right: 126px; } }
+.rtags { display: flex; flex-wrap: wrap; gap: 0 12px; height: 36px; overflow: hidden; } .rtags button { min-height: 36px; font-weight: 600; }
+.rmore { min-height: 40px; font-weight: 600; opacity: .85; }
+/* Ответы на комментарий сдвинуты вправо, линия показывает, чьи они */
+.kids { margin: 0 0 4px 28px; border-left: 2px solid var(--line); } .kids .comment { margin-left: 12px; } .kids .comment:last-child { border-bottom: 0; }
+.unfold { min-height: 44px; padding: 0 12px; font-weight: 600; color: var(--focus); text-align: left; } .unfold:disabled { color: var(--muted); }

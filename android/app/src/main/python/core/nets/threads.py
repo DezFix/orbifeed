@@ -116,11 +116,16 @@ def parse(text, every=False):
     for doc in documents(text):
         for t in walk(doc, "thread_items"):
             if isinstance(t["thread_items"], list):
-                found += [dig(i, "post") for i in (t["thread_items"] if every else t["thread_items"][:1])]
+                found += linked([dig(i, "post") for i in t["thread_items"]]) if every else [dig(t["thread_items"], 0, "post")]
         if every:  # сам пост на своей странице
             found += [m["media"] for m in walk(doc, "media") if isinstance(m["media"], dict) and "code" in m["media"]]
-        found += [p for chain in views(doc, every) for p in (chain if every else chain[:1])]
+        found += [p for chain in views(doc, every) for p in (linked(chain) if every else chain[:1])]
     return safely(found, convert)
+
+
+def linked(chain):
+    """Каждый пост цепочки отвечает на предыдущий."""
+    return [{**p, "_up": last["pk"]} if p and last and "pk" in last else p for last, p in zip([None, *chain], chain)]
 
 
 def views(node, deep):
@@ -198,7 +203,7 @@ def convert(post, nested=False):
         liked=bool(post.get("has_liked")), reposted=bool(share.get("is_reposted_by_viewer")), media=media,
         link=convert_link(info.get("link_preview_attachment")), quote=as_quote(quoted) if quoted else None,
         is_reply=bool(info.get("is_reply") or info.get("reply_to_author")), reply_to=answered(dig(info, "reply_to_author", "username"), user),
-        pinned=bool(dig(info, "pinned_post_info", "is_pinned_to_profile")))
+        up=f"t:{post['_up']}" if post.get("_up") else "", pinned=bool(dig(info, "pinned_post_info", "is_pinned_to_profile")))
 
 
 def convert_media(m):

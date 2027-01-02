@@ -316,6 +316,39 @@ class MainActivity : Activity() {
         root.postDelayed({ scroll(p, left - 1, visit, news, done) }, 2_500)
     }
 
+    /** Ответы на комментарий сеть загружает по кнопке на своей странице. Если комментария на ней уже нет, открываем его по ссылке. */
+    private fun replies(id: String, comment: String) {
+        val net = nets[id.substringBefore(":")] ?: return
+        val done = { ok: Boolean -> tell("repliesDone", JSONObject().put("comment", comment).put("ok", ok)) }
+        if (!net.loggedIn() || !NetPage.supported() || paused(net)) return done(false)
+        val key = comment.substringAfter(":c")
+        val call = "(${net.actJs("replies")})(${quote(key)})"
+        fun press(p: NetPage, tries: Int, missing: () -> Unit) {
+            val news = p.news
+            p.wake()
+            p.poll(p.now, call, tries) { ok ->
+                if (!ok) return@poll missing()
+                net.limits.used(opened = false)
+                arrived(p, news, 20) { p.rest(); done(it) }
+            }
+        }
+        val open = {
+            post(id) {
+                load(net, id, net.threadUrl(it.getString("url")) + "c/$key/", 1) { ok ->
+                    val p = postPages.values.firstOrNull { it.post == id }
+                    if (ok && p != null) press(p, 10) { p.rest(); done(false) } else done(false)
+                }
+            }
+        }
+        val p = postPages.values.firstOrNull { it.post == id }
+        if (p != null) press(p, 5, open) else open()
+    }
+
+    private fun arrived(p: NetPage, news: Int, tries: Int, done: (Boolean) -> Unit) {
+        if (p.news != news || tries == 0) done(p.news != news)
+        else root.postDelayed({ arrived(p, news, tries - 1, done) }, 400)
+    }
+
     private fun address(net: Net, rest: String) = when {
         rest == "!" -> net.notices
         rest.startsWith("@") -> net.profileUrl(rest.drop(1))
@@ -454,6 +487,8 @@ class MainActivity : Activity() {
             else if (url.startsWith("https://") && net.owns(url)) this@MainActivity.visit(what, url)
             else post(what) { this@MainActivity.visit(what, it.getString("url")) }
         }
+        /** Загрузить ответы на комментарий, у которого нет своей страницы. */
+        @JavascriptInterface fun replies(post: String, comment: String) = main { this@MainActivity.replies(post, comment) }
         /** Нажать на странице сети: like, repost (id поста) или follow (id человека). */
         @JavascriptInterface fun act(kind: String, id: String, on: Boolean) {
             val net = nets[id.substringBefore(":")] ?: return

@@ -132,6 +132,9 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         web.loadUrl(url)
     }
 
+    /** Текущая задача: с ней можно работать на открытой странице, не обрывая загрузку. */
+    val now get() = job
+
     fun cancel() { job++ }
 
     fun destroy() {

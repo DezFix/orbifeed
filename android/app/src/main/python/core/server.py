@@ -201,6 +201,8 @@ def ingest(net, url, page, feed, post, body, round=0):
     if not posts:
         return 0
     if post:
+        if hasattr(module, "placed"):
+            module.placed(url, posts)
         store.add_thread(post, posts)
     else:
         name = module.feed_of(url, page, feed)

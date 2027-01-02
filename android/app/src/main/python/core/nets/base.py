@@ -81,6 +81,7 @@ def new_post(net, key, **fields):
     post = {"id": f"{net}:{key}", "key": str(key), "net": net, "url": "", "name": "", "user": "", "avatar": "", "ts": 0, "at": 0,
             "text": "", "likes": 0, "reposts": 0, "replies": 0, "liked": False, "reposted": False, "by": "",
             "lang": "", "media": [], "link": None, "poll": None, "quote": None, "is_reply": False, "reply_to": "", "pinned": False, "conv": "",
+            "up": "",  # на какой пост это ответ, если сеть сказала
             "veil": "", "veil_all": False}  # veil — почему спрятано: снимки или, с veil_all, весь пост
     post.update(fields)
     return post

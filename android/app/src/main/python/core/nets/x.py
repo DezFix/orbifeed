@@ -242,6 +242,7 @@ def convert(tweet, nested=False):
             links.append(full)
     if tweet.get("media_entities2"):
         body = re.sub(r"\s*https://t\.co/\w+\s*$", "", body)  # ссылка на собственное фото: новый сайт не говорит, какая именно
+    above = old.get("in_reply_to_status_id_str") or dig(tweet, "reply_to_results", "rest_id") or dig(tweet, "reply_to_results", "result", "rest_id")
     link, poll = convert_card(tweet, links)
     quoted = None if nested else convert(quote.get("result"), nested=True)
     return new_post(
@@ -253,7 +254,7 @@ def convert(tweet, nested=False):
         liked=bool(mine.get("favorited")), reposted=bool(mine.get("retweeted")), media=media, link=link, poll=poll,
         quote=as_quote(quoted) if quoted else None, is_reply=bool(old.get("in_reply_to_status_id_str") or tweet.get("reply_to_results")),
         reply_to=answered(old.get("in_reply_to_screen_name") or dig(tweet, "reply_to_user_results", "result", "core", "screen_name"), user),
-        conv=old.get("conversation_id_str") or "")
+        conv=old.get("conversation_id_str") or "", up=f"x:{above}" if above else "")
 
 
 def convert_media(m):

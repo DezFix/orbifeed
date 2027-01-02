@@ -1,6 +1,11 @@
 """Instagram: описание сети и разбор ответов, которые получает её страница. Посты устроены почти как в Threads, медиа совсем так же."""
+import re
+
 from .base import clean_link, dig, documents, new_person, new_post, safely, walk, web_url
 from .threads import convert_media
+
+# Многие авторы прячут теги под строками из одних точек
+DOTS = re.compile(r"\n[\s.·•_*\-\u2800\u200b\u2063]*\n")
 
 CONFIG = {
     "id": "i", "name": "Instagram", "limit": 2200, "color": "#b4431a", "dark": "#f5a97d",
@@ -51,6 +56,21 @@ CONFIG = {
     "media_hosts": [".cdninstagram.com", ".fbcdn.net"],
     "own_notices": False,
     "acts": {
+        # Раскрыть ответы на комментарий. Чей это список, видно по ссылкам: в них номер комментария
+        "replies": """function(id) {
+          const show = /^(view|see|show|посмотреть|смотреть|показать|ещё|переглянути|показати|дивитися)/i, about = /repl|ответ|відповід/i;
+          const first = (el) => (el.querySelector('a[href*="/c/"]')?.getAttribute('href').match(/\\/c\\/(\\d+)/) || [])[1];
+          const owner = (b) => {
+            let list = b.closest('ul');
+            for (let i = 0; list && i < 2; i++, list = list.parentElement?.closest('ul')) { const got = first(list); if (got) return got; }
+            return '';
+          };
+          const button = [...document.querySelectorAll('button, [role="button"]')].filter((b) => show.test(b.textContent.trim()) && about.test(b.textContent))
+            .find((b) => { const who = owner(b); return who === id || (!who && location.pathname.includes(`/c/${id}/`)); });
+          if (!button) return 'wait';
+          button.click();
+          return 'done';
+        }""",
         # Сердечко поста крупнее, чем у комментариев
         "like": """function(key, on) {
           const off = ['Like', 'Нравится', 'Подобається'], yes = ['Unlike', 'Не нравится', 'Не подобається'];
@@ -115,15 +135,24 @@ def medias(node, extra=False):
             yield from medias(child, extra)
 
 
-def remarks(node):
-    """Комментарии, за каждым сразу ответы на него."""
+def remarks(node, up=""):
+    """Комментарии, за каждым сразу ответы на него. _up — на чей комментарий это ответ."""
     if isinstance(node, dict):
         if "comment_like_count" in node and "text" in node:
-            yield node
+            yield {**node, "_up": node.get("parent_comment_id") or up}
+            up = up or node.get("pk")
         node = list(node.values())
     if isinstance(node, list):
         for child in node:
-            yield from remarks(child)
+            yield from remarks(child, up)
+
+
+def placed(url, posts):
+    """Ответы на комментарий приходят отдельно, и чей он, сказано в адресе."""
+    above = re.search(r"/comments/(\d+)/child_comments", url)
+    for p in posts if above else []:
+        if p.get("flat") and p["id"] != f"i:c{above[1]}":
+            p["up"] = f"i:c{above[1]}"
 
 
 def parse(text, every=False):
@@ -168,7 +197,7 @@ def convert(post, extra=False):
     key, user = str(post.get("pk") or post["id"]).split("_")[0], person["username"]
     return new_post(
         "i", key, url=f"https://www.instagram.com/p/{post['code']}/", name=person.get("full_name") or user, user=user,
-        avatar=web_url(person.get("profile_pic_url")), ts=int(post["taken_at"] or 0), text=(dig(post, "caption", "text") or "").replace("\u2063", "").strip(),
+        avatar=web_url(person.get("profile_pic_url")), ts=int(post["taken_at"] or 0), text=DOTS.sub("\n\n", dig(post, "caption", "text") or "").replace("\u2063", "").strip(),
         likes=max(0, post.get("like_count") or 0), replies=post.get("comment_count") or 0, liked=bool(post.get("has_liked")),
         media=[m for m in map(convert_media, post.get("carousel_media") or [post]) if m],
         pinned=str(person.get("pk") or "-") in [str(i) for i in post.get("timeline_pinned_user_ids") or []],
@@ -180,4 +209,5 @@ def convert_remark(c):
     """У комментария нет своей страницы в приложении (flat): его читают под постом."""
     user = c["user"]["username"]
     return new_post("i", f"c{c['pk']}", name=c["user"].get("full_name") or user, user=user, avatar=web_url(c["user"].get("profile_pic_url")), ts=int(c.get("created_at") or 0),
-                    text=(c["text"] or "").strip(), likes=c.get("comment_like_count") or 0, is_reply=True, flat=True)
+                    text=(c["text"] or "").strip(), likes=c.get("comment_like_count") or 0, is_reply=True, flat=True,
+                    replies=c.get("child_comment_count") or 0, up=f"i:c{c['_up']}" if c.get("_up") else "")
