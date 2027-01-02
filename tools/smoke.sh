@@ -60,12 +60,14 @@ tap "Мой профиль"; shot 5b-mine
 # Ссылка из другого приложения: Android должен отдать её нам, а мы — показать страницу
 P=io.github.dezfix.onefeed
 adb shell pm set-app-links-user-selection --user 0 --package $P true all
-adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://x.com/XDevelopers" | tee shots/link.txt
-sleep 12; shot 5d-link
+adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://x.com/i/flow/login" | tee shots/link.txt
+sleep 3
+# Страница лёгкая нарочно: на странице профиля X падал сам эмулятор
 adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tee -a shots/link.txt | grep -q $P || { echo "Ссылка открылась не у нас"; fail=1; }
+sleep 10; shot 5d-link
 tap "Закрыть"
-adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://bsky.app/profile/bsky.app"
-sleep 10; shot 5e-shared
+adb shell am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "Смотри:https://example.com/"
+sleep 6; shot 5e-shared
 tap "Закрыть"
 tap "Настройки"; shot 6-settings
 tap "Браузер"
