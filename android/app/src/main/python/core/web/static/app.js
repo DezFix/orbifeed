@@ -161,9 +161,11 @@ const screens = {
     const net = id.split(":")[0], name = esc(NETS[net].name), busy = visiting.has(id);
     if (!t.post) return { title: "Пост", html: emptyHtml(busy || !state.thread ? "Загружаем пост" : `${name} не показал этот пост. Возможно, он удалён или закрыт. <button class="inline" data-do="again">Повторить</button>`) };
     const before = t.comments.filter((p) => p.ts < t.post.ts), after = t.comments.filter((p) => p.ts >= t.post.ts);
-    return { title: "Пост", html: `<div class="full">` + before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "") + commentsHtml(after) +
+    const head = before.map((p) => postHtml(p)).join("") + postHtml(t.post) + (can(net, "reply") ? `<h2 class="sub">Комментарии</h2>` : "");
+    const talks = commentsHtml(after) +
       (!can(net, "reply") ? "" : busy ? emptyHtml("Загружаем комментарии") : after.length ? "" : emptyHtml(t.failed ? `Комментарии не загрузились. <button class="inline" data-do="again">Повторить</button>` : "Пока никто не ответил.")) +
-      (can(net, "reply") ? `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` : "") + "</div>" };
+      (can(net, "reply") ? `<div class="answer"><button class="primary wide" data-do="answer" data-id="${esc(id)}">Ответить</button></div>` : "");
+    return { title: "Пост", html: `<div class="full">${head}<div id="talk">${talks}</div></div>`, head, patch: () => $("#talk")?.head === head && (patchTalk(talks), true) };
   },
 };
 
@@ -313,7 +315,7 @@ function render(keepScroll = true) {
       <button class="iconbtn refresh" data-do="refresh" aria-label="Обновить">${icon("refresh")}</button>`);
   $("#bar").hidden = !!s.start;
   screen.classList.toggle("reelbox", !!s.start);
-  if (s.patch && same) s.patch();
+  if (s.patch && same && s.patch() !== false) ; // экран обновил себя сам
   else if (s.list && same) {
     const fresh = document.createRange().createContextualFragment(s.html);
     for (const id of ["#alerts", "#foot"]) {
@@ -323,6 +325,7 @@ function render(keepScroll = true) {
     patchList(s.list, at || undefined);
   } else {
     screen.innerHTML = s.html;
+    if (s.head) $("#talk").head = s.head;
     screen.dataset.key = key;
     screen.scrollTop = !s.list && keepScroll ? state.scroll[key] || 0 : 0;
     if (s.list) patchList(s.list); else if (s.start) { s.start(); watchTexts(); } else watchVideos();
@@ -390,6 +393,7 @@ async function loadThread(id, failed = false) {
   if (current()?.name !== "post" || current().arg !== id) return;
   state.thread = { ...t, id, failed };
   render();
+  readAhead();
 }
 // Ответы сети приходят пачкой, а экран обновляем один раз
 const loading = new Map(); // что -> обещание, что экран это уже получит
@@ -797,7 +801,7 @@ $("#screen").addEventListener("scroll", () => {
   if (onFeed()) { clearTimeout(placeTimer); placeTimer = setTimeout(() => { if (onFeed()) { readPlace(); lookStart(); } }, 300); }
   scrolledAt = Date.now();
   if (signals.look) lookEnd();
-  moreTimer ||= setTimeout(() => { moreTimer = 0; maybeMore(); }, 120);
+  moreTimer ||= setTimeout(() => { moreTimer = 0; maybeMore(); readAhead(); }, 120);
 }, { passive: true });
 
 // Вернулись в приложение: если прошло больше десяти минут, лента обновится сама

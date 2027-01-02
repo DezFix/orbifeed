@@ -288,13 +288,14 @@ class MainActivity : Activity() {
         val p = postPage(net, what)
         p.post = what
         p.got = false
+        p.loading = true
         val job = p.start(url)
         // Ответы приходят частями: через 4 секунды прокручиваем, через 12 считаем загрузку законченной
         // Если X уже прислал посты, сами не листаем: остальное догрузится, когда до него дочитают. Уведомления дальше не догружаются
         p.after(job, 4_000) { if (!net.exact || !p.got || what.endsWith(":!")) turn(p) }
         // Всё пришло и новых ответов нет: не держим страницу включённой до конца срока
-        for (second in (if (net.exact) 4 else 8)..11) p.after(job, second * 1_000L) { if (p.quiet(2_500)) { p.cancel(); p.rest(); done(true) } }
-        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.rest(); done(p.got) } else load(net, what, spare, 1, spare, done) }
+        for (second in (if (net.exact) 4 else 8)..11) p.after(job, second * 1_000L) { if (p.quiet(2_500)) { p.cancel(); p.loading = false; p.rest(); done(true) } }
+        p.after(job, 12_000L + attempt * 8_000) { if (p.got || attempt == 1 || net.limits.blocked()) { p.loading = false; p.rest(); done(p.got) } else load(net, what, spare, 1, spare, done) }
     }
 
     /** Сеть догружает посты, только когда страницу листают. У самого конца сдвигаемся вверх и обратно, иначе она не заметит. */
@@ -316,32 +317,45 @@ class MainActivity : Activity() {
         root.postDelayed({ scroll(p, left - 1, visit, news, done) }, 2_500)
     }
 
-    /** Ответы на комментарий сеть загружает по кнопке на своей странице. Если комментария на ней уже нет, открываем его по ссылке. */
-    private fun replies(id: String, comment: String) {
+    /**
+     * Ответы на комментарий сеть загружает по кнопке на своей странице. Если комментария на ней уже нет, открываем его по ссылке.
+     * quiet — человек ещё не просил, это загрузка заранее: новых страниц ради неё не открываем.
+     */
+    private fun replies(id: String, comment: String, quiet: Boolean) {
         val net = nets[id.substringBefore(":")] ?: return
         val done = { ok: Boolean -> tell("repliesDone", JSONObject().put("comment", comment).put("ok", ok)) }
         if (!net.loggedIn() || !NetPage.supported() || paused(net)) return done(false)
         val key = comment.substringAfter(":c")
         val call = "(${net.actJs("replies")})(${quote(key)})"
-        fun press(p: NetPage, tries: Int, missing: () -> Unit) {
-            val news = p.news
+        fun finish(p: NetPage, ok: Boolean) { if (!p.loading) p.rest(); done(ok) }
+        fun push(p: NetPage, tries: Int, missing: () -> Unit) {
             p.wake()
-            p.poll(p.now, call, tries) { ok ->
-                if (!ok) return@poll missing()
+            p.press(call, tries) { ok ->
+                if (!ok) return@press missing()
+                val news = p.news
                 net.limits.used(opened = false)
-                arrived(p, news, 20) { p.rest(); done(it) }
+                arrived(p, news, 20) { finish(p, it) }
             }
         }
         val open = {
             post(id) {
-                load(net, id, net.threadUrl(it.getString("url")) + "c/$key/", 1) { ok ->
-                    val p = postPages.values.firstOrNull { it.post == id }
-                    if (ok && p != null) press(p, 10) { p.rest(); done(false) } else done(false)
-                }
+                val p = postPage(net, id)
+                if (p.loading) tell("threadDone", JSONObject().put("post", p.post).put("ok", p.got)) // прошлая загрузка на этом кончилась
+                p.post = id
+                p.got = false
+                p.loading = false
+                val news = p.news
+                p.start(net.threadUrl(it.getString("url")) + "c/$key/")
+                // Не ждём всю страницу: нажимаем, как только появится кнопка
+                push(p, 35) { finish(p, p.news != news) }
             }
         }
         val p = postPages.values.firstOrNull { it.post == id }
-        if (p != null) press(p, 5, open) else open()
+        when {
+            p != null -> push(p, if (p.loading && !quiet) 30 else 5) { if (quiet) finish(p, false) else open() }
+            quiet -> done(false)
+            else -> open()
+        }
     }
 
     private fun arrived(p: NetPage, news: Int, tries: Int, done: (Boolean) -> Unit) {
@@ -488,7 +502,7 @@ class MainActivity : Activity() {
             else post(what) { this@MainActivity.visit(what, it.getString("url")) }
         }
         /** Загрузить ответы на комментарий, у которого нет своей страницы. */
-        @JavascriptInterface fun replies(post: String, comment: String) = main { this@MainActivity.replies(post, comment) }
+        @JavascriptInterface fun replies(post: String, comment: String, quiet: Boolean) = main { this@MainActivity.replies(post, comment, quiet) }
         /** Нажать на странице сети: like, repost (id поста) или follow (id человека). */
         @JavascriptInterface fun act(kind: String, id: String, on: Boolean) {
             val net = nets[id.substringBefore(":")] ?: return

@@ -29,6 +29,8 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
     var round = 0L
     /** Прочитано ли что-нибудь для текущей страницы. */
     var got = false
+    /** Страница ещё загружается, и усыплять её рано. */
+    var loading = false
     /** Сколько ответов с постами пришло. */
     var news = 0
         set(value) { field = value; newsAt = android.os.SystemClock.elapsedRealtime() }
@@ -132,9 +134,6 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         web.loadUrl(url)
     }
 
-    /** Текущая задача: с ней можно работать на открытой странице, не обрывая загрузку. */
-    val now get() = job
-
     fun cancel() { job++ }
 
     fun destroy() {
@@ -152,6 +151,14 @@ class NetPage(context: Context, val net: Net, captureJs: String, onCaught: (NetP
         web.evaluateJavascript("(() => { try { return window.__old ? 'wait' : $call } catch { return 'wait' } })()") { answer ->
             if (id != job) return@evaluateJavascript
             if (answer == "\"done\"") done(true) else main.postDelayed({ poll(id, call, tries - 1, done) }, 500)
+        }
+    }
+
+    /** Нажимает кнопку на открытой странице. Загрузку страницы это не обрывает, а с её концом не отменяется. */
+    fun press(call: String, tries: Int, at: Int = visit, done: (Boolean) -> Unit) {
+        if (at != visit || tries == 0) return done(false)
+        web.evaluateJavascript("(() => { try { return window.__old ? 'wait' : $call } catch { return 'wait' } })()") { answer ->
+            if (answer == "\"done\"") done(true) else main.postDelayed({ press(call, tries - 1, at, done) }, 400)
         }
     }
 
