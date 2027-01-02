@@ -18,7 +18,7 @@ function inApp(url) {
   try { u = new URL(url); } catch { return null; }
   const host = u.hostname.replace(/^www\.|^mobile\./, "");
   const at = (s) => new URL(s).hostname.replace(/^www\./, "") === host;
-  const net = NET_IDS.find((n) => at(NETS[n].sites[0])) || NET_IDS.find((n) => NETS[n].sites.some(at)); // instagram.com есть и у Threads: он через него впускает
+  const net = NET_IDS.find((n) => NETS[n].sites.slice(0, 1).some(at)) || NET_IDS.find((n) => NETS[n].sites.some(at)); // instagram.com есть и у Threads: он через него впускает
   if (!net) return null;
   const post = u.pathname.match(new RegExp(NETS[net].post_link));
   if (post) return { net, post: `${net}:${NETS[net].short_codes ? codeToId(post[1]) : post.slice(1).join("/")}` };
